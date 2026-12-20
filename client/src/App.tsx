@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fileToBase64 } from "@hatch/space-sdk/client";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
 // The 3D truck viewer is imported STATICALLY, on purpose: it used to
-// load through React.lazy + a dynamic import(), and in the
+// load through React.lazy + a dynamic import(), and in the app
 // webview's private rendering that dynamic import can fail to resolve
 // — the Suspense fallback (an empty navy stage) then stayed on screen
 // forever and the truck "never showed", even though the same build
@@ -20,7 +19,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 // textures, no transmission shaders — so WebGL has the least possible
 // work to do in weak webviews).
 import { Truck3DViewer, TruckStageEmpty } from "./Truck3D";
-import { AnimatedHeadingText, GiantWord, ScrollJourney } from "./ScrollStory";
+import { AnimatedHeadingText, GiantWord, ScrollJourney, usePrefersReducedMotion } from "./ScrollStory";
 
 import heroImg from "./assets/hero.webp";
 import truckGlbUrl from "./assets/semi-truck-black.glb";
@@ -36,32 +35,87 @@ import hotshotImg from "./assets/hotshot-uniform.webp";
 
 const FIELDS = actionFields<typeof Actions>();
 
-// Bot guard shared by every public form (security fix, 2026-12-10): a
-// honeypot field bots fill in and humans never see, plus the moment the
-// form first appeared — the server rejects instant submits. `reset()`
-// re-arms the timer when a modal form opens (mount time would be page
-// load otherwise). The server also rate-limits per submitted email /
-// phone, because the action context carries no client IP to limit on.
+// Bot guard shared by every public form: a honeypot field bots fill in
+// and humans never see (sent to Formspree as its _gotcha field).
 function useBotGuard() {
-  const startedAtRef = useRef(Date.now());
   const [honeypot, setHoneypot] = useState("");
   return {
-    fields: { website: honeypot, formStartedAt: startedAtRef.current },
-    reset: () => { startedAtRef.current = Date.now(); },
+    honeypot,
+    reset: () => {},
     honeypotInput: (
       <div aria-hidden="true" style={{ position: "absolute", left: "-9999px", top: "auto", width: 1, height: 1, overflow: "hidden" }}>
         <label>
           Website
-          <input type="text" name="website" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
+          <input type="text" name="_gotcha" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
         </label>
       </div>
     ),
   };
 }
 
+// ---------------------------------------------------------------------------
+// FORMSPREE — every form on this site (Get a Quote, Contact, $120 Flat Fee
+// claim, Driver Recruitment apply, setup-document upload, Add a Review)
+// submits here and lands in the owner's email. There is no Owner Inbox and
+// nothing is saved to a database any more (owner's decision, 2026-12-19).
+//
+// The RoadxSolutions Formspree form (created 2026-12-19), delivering to
+// zackalbert.dispatch@gmail.com (verified, no verification pending).
+// Success is shown only after Formspree accepts a submission; on failure
+// the visitor's details stay in the form with a clear error.
+const FORMSPREE_ENDPOINT = "https://formspree.io/f/xbgyabod";
+
+async function submitToFormspree(
+  subject: string,
+  fields: Record<string, string>,
+  honeypot: string,
+  files?: { file: File; label: string }[],
+): Promise<void> {
+  // Honeypot filled = bot: answer success, send nothing.
+  if (honeypot.trim() !== "") return;
+  if (!FORMSPREE_ENDPOINT) {
+    throw new Error(
+      "This form is not connected yet — please reach us on WhatsApp (249) 570-8001 or at zackalbert.dispatch@gmail.com. Your details are still in the form.",
+    );
+  }
+  const data = new FormData();
+  data.append("_subject", subject);
+  data.append("form", subject);
+  for (const [key, value] of Object.entries(fields)) {
+    if (value.trim() !== "") data.append(key, value.trim());
+  }
+  if (fields.email) data.append("_replyto", fields.email.trim());
+  for (const f of files ?? []) {
+    data.append("attachment", f.file, `${f.label} - ${f.file.name}`);
+  }
+  let res: Response;
+  try {
+    res = await fetch(FORMSPREE_ENDPOINT, {
+      method: "POST",
+      body: data,
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    throw new Error("Your details could not be sent — please check your connection and try again. Nothing was lost; your details are still in the form.");
+  }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const body = (await res.json()) as { errors?: { message?: string }[]; error?: string };
+      detail = body.errors?.map((e) => e.message).filter(Boolean).join(" ") || body.error || "";
+    } catch { /* non-JSON error body */ }
+    throw new Error(
+      detail
+        ? `Your details could not be sent: ${detail} Your details are still in the form — please try again, or reach us on WhatsApp (249) 570-8001.`
+        : "Your details could not be sent — please try again, or reach us on WhatsApp (249) 570-8001. Your details are still in the form.",
+    );
+  }
+}
+
 const EMAIL = "zackalbert.dispatch@gmail.com";
-const WHATSAPP_DISPLAY = "+92 339 4126983";
-const WHATSAPP_LINK = "https://wa.me/923394126983";
+const WHATSAPP_DISPLAY = "(249) 570-8001";
+const CALL_DISPLAY = "+92 339 4126983";
+const WHATSAPP_LINK = "https://wa.me/12495708001";
 const TEL_LINK = "tel:+923394126983";
 const ADDRESS_LINE1 = "1111 Falcon Park Dr Apt 6104";
 const ADDRESS_LINE2 = "Katy, TX 77494";
@@ -737,8 +791,8 @@ const FAQS = [
 
 const DOCS = ["MC Authority Letter", "Certificate of Insurance (COI)", "W-9 Form", "Notice of Assignment (if factoring)", "Voided check (if no factoring company)"];
 
-// Checkbox options for the upload form: `value` is the exact document type
-// the server stores, `label` is the short name the carrier ticks.
+// Documents in the upload form: `value` is the exact document type sent
+// with the file, `label` is the short name shown to the carrier.
 const DOC_UPLOAD_OPTIONS = [
   { value: "MC Authority Letter", label: "MC Authority Letter" },
   { value: "Certificate of Insurance (COI)", label: "Certificate of Insurance (COI)" },
@@ -755,7 +809,7 @@ function docUploadLabel(value: string): string {
 
 function Kicker({ children, dark = true, onDark = false }: { children: ReactNode; dark?: boolean; onDark?: boolean }) {
   return (
-    <p className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.25em] ${onDark ? "text-white" : dark ? "text-[var(--color-gold)]" : "text-[#c8102e]"}`}>
+    <p className={`flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.25em] ${onDark ? "text-[var(--color-gold)]" : dark ? "text-[var(--color-gold)]" : "text-[#c8102e]"}`}>
       <span aria-hidden="true" className="font-condensed text-base leading-none">»»</span> {children}
     </p>
   );
@@ -775,14 +829,6 @@ function parseServiceSlug(): string | null {
 
 function serviceHref(slug: string) {
   return `#/service/${slug}`;
-}
-
-// Hidden owner route: the Owner Inbox has NO link or section anywhere
-// on the public site. It renders only when the address itself carries
-// #/owner-inbox, which the owner opens directly (bookmark / typed
-// address); the inbox behind it stays gated by the owner passcode.
-function parseOwnerHash(): boolean {
-  return window.location.hash.replace(/^#\/?/, "") === "owner-inbox";
 }
 
 /* ---------------------------------- header --------------------------------- */
@@ -816,7 +862,7 @@ function LogoWordmark({ nameClass, tagClass, className }: { nameClass: string; t
   );
 }
 
-function Header({ onGoSection, onGoHome }: { onGoSection: (id: string) => void; onGoHome: () => void }) {
+function Header({ onGoSection, onGoHome, theme, onToggleTheme }: { onGoSection: (id: string) => void; onGoHome: () => void; theme: "light" | "dark"; onToggleTheme: () => void }) {
   const [open, setOpen] = useState(false);
   const go = (id: string) => {
     setOpen(false);
@@ -832,24 +878,44 @@ function Header({ onGoSection, onGoHome }: { onGoSection: (id: string) => void; 
           Hours cards and the footer's Get in Touch column, which carry
           the same details in full. The header is just the nav. */}
       {/* main nav */}
-      <div className="border-b border-white/10 bg-[#0a1f3d] shadow-lg shadow-[#0a1f3d]/20">
+      <div className="border-b border-[var(--rx-header-border)] bg-[var(--rx-header-bg)] shadow-lg shadow-black/10">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
-          <button type="button" onClick={onGoHome} className="flex min-w-0 items-center gap-1 rounded-lg bg-white py-1.5 pl-2 pr-2 min-[420px]:pr-3" aria-label="RoadxSolutions — back to top">
+          <button type="button" onClick={onGoHome} className="flex min-w-0 items-center gap-1 rounded-lg border border-[var(--rx-logo-plate-border)] bg-[var(--rx-logo-plate)] py-1.5 pl-2 pr-2 shadow-sm min-[420px]:pr-3" aria-label="RoadxSolutions — back to top">
             <img src={emblemImg} alt="" className="h-9 w-auto shrink-0 min-[420px]:h-10" />
-            <LogoWordmark nameClass="text-[17px] min-[420px]:text-[19px]" tagClass="text-[7px] tracking-[0.08em] min-[420px]:text-[8px] min-[420px]:tracking-[0.16em]" />
+            <LogoWordmark nameClass="text-[1.0625rem] min-[420px]:text-[1.1875rem]" tagClass="text-[0.4375rem] tracking-[0.08em] min-[420px]:text-[0.5rem] min-[420px]:tracking-[0.16em]" />
           </button>
           <nav className="hidden items-center gap-5 xl:flex" aria-label="Main">
             {NAV.map((n) => (
-              <button key={n.id} type="button" onClick={() => go(n.id)} className="py-2 text-[13px] font-semibold uppercase tracking-wider text-white/80 hover:text-white">
+              <button key={n.id} type="button" onClick={() => go(n.id)} className="py-2 text-[0.8125rem] font-semibold uppercase tracking-wider text-[var(--rx-header-muted)] hover:text-[var(--rx-header-ink)]">
                 {n.label}
               </button>
             ))}
           </nav>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              aria-pressed={theme === "dark"}
+              title={theme === "dark" ? "Light theme" : "Dark theme"}
+              className="flex items-center gap-2 rounded-md border border-[var(--rx-header-control-border)] px-3 py-2 font-condensed text-base font-bold uppercase tracking-wider text-[var(--rx-header-ink)] hover:border-[#c8102e]"
+            >
+              {theme === "dark" ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-5 w-5" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
+                  <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+                </svg>
+              )}
+              <span className="hidden min-[420px]:inline">{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
             <button type="button" onClick={() => go("quote")} className="hidden rounded-md bg-[var(--color-gold)] px-5 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] sm:block">
               Get a Quote
             </button>
-            <button type="button" className="rounded-md border border-white/25 px-3 py-2 text-white xl:hidden" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button type="button" className="rounded-md border border-[var(--rx-header-control-border)] px-3 py-2 text-[var(--rx-header-ink)] xl:hidden" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen(!open)}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-6 w-6" aria-hidden="true">
                 {open ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
               </svg>
@@ -857,9 +923,9 @@ function Header({ onGoSection, onGoHome }: { onGoSection: (id: string) => void; 
           </div>
         </div>
         {open && (
-          <nav className="border-t border-white/10 px-4 py-2 xl:hidden" aria-label="Mobile">
+          <nav className="border-t border-[var(--rx-header-border)] px-4 py-2 xl:hidden" aria-label="Mobile">
             {NAV.map((n) => (
-              <button key={n.id} type="button" onClick={() => go(n.id)} className="block w-full py-3 text-left font-condensed text-lg font-semibold uppercase tracking-wider text-white">
+              <button key={n.id} type="button" onClick={() => go(n.id)} className="block w-full py-3 text-left font-condensed text-lg font-semibold uppercase tracking-wider text-[var(--rx-header-ink)]">
                 {n.label}
               </button>
             ))}
@@ -877,13 +943,13 @@ function Header({ onGoSection, onGoHome }: { onGoSection: (id: string) => void; 
 
 function HeroLogo() {
   return (
-    <figure className="mx-auto w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-2xl shadow-black/50 lg:max-w-md">
+    <figure className="mx-auto w-full max-w-sm overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] shadow-2xl shadow-black/30 lg:max-w-md">
       <div className="flex flex-col items-center px-6 pb-5 pt-6">
-        <img src={emblemImg} alt="RoadxSolutions emblem — navy and red RX monogram with a black semi truck driving on the road" className="w-full max-w-[330px]" />
-        <LogoWordmark className="mt-4" nameClass="text-[32px] sm:text-4xl" tagClass="text-[9px] tracking-[0.12em] min-[420px]:text-[10px] min-[420px]:tracking-[0.18em] sm:text-[11px] sm:tracking-[0.22em]" />
+        <img src={emblemImg} alt="RoadxSolutions emblem — navy and red RX monogram with a black semi truck driving on the road" className="w-full max-w-[20.625rem] rounded-xl border border-[var(--rx-logo-plate-border)] bg-[var(--rx-logo-plate)] p-2" />
+        <LogoWordmark className="mt-4 [&>span]:text-[var(--color-paper)]" nameClass="text-[2rem] sm:text-4xl" tagClass="text-[0.5625rem] tracking-[0.12em] min-[420px]:text-[0.625rem] min-[420px]:tracking-[0.18em] sm:text-[0.6875rem] sm:tracking-[0.22em]" />
       </div>
       <figcaption className="border-t-4 border-[#c8102e] px-5 py-4 text-center">
-        <span className="block font-condensed text-2xl font-bold uppercase leading-tight tracking-wide text-[#0a1f3d] sm:text-3xl">
+        <span className="block font-condensed text-2xl font-bold uppercase leading-tight tracking-wide text-[var(--color-paper)] sm:text-3xl">
           Moving Freight. <span className="text-[#c8102e]">Delivering Success.</span>
         </span>
       </figcaption>
@@ -894,37 +960,29 @@ function HeroLogo() {
 
 // $120 Flat Fee claim (owner's request, 2026-11-27): the white "Claim
 // Your $120 Flat Fee" button — under the "Sale — Just $120 · 50% Off"
-// line in the Get a Quote section (moved there from the hero at the
-// owner's request, so the offer sits with the pricing / get-started
-// pitch next to the quote form) — opens this form: name, phone, email,
-// truck type, MC number. Submitting saves the claim to the owner's
-// inbox (Flat Fee tab, via submitFlatFeeLead). The website itself
-// cannot send email, so the success step also gives the carrier a
-// one-tap button that opens their own mail app with every detail
-// prefilled, addressed to the owner's email
-// (zackalbert.dispatch@gmail.com) — one tap on Send there and the same
-// information lands in the owner's inbox as an email too. (The red
-// FLAT FEE $120 badge that originally sat between the sale line and
-// this button in the hero was removed at the owner's request; the sale
-// line and this button stayed, then moved together to Get a Quote.)
+// line in the Get a Quote section — opens this form: name, phone, email
+// and truck type only (forms kept clean and simple, owner 2026-12-19). Submitting sends the claim to the owner's email
+// through Formspree (see submitToFormspree at the top of this file).
 function FlatFeeClaim() {
   const [open, setOpen] = useState(false);
   const guard = useBotGuard();
   useEffect(() => { if (open) guard.reset(); }, [open]);
-  const [draft, setDraft] = useState({ name: "", phone: "", email: "", truckType: "Dry Van", mcNumber: "" });
+  const [draft, setDraft] = useState({ name: "", phone: "", email: "", truckType: "Dry Van" });
   const [formError, setFormError] = useState("");
   const [saved, setSaved] = useState(false);
 
   const claim = useMutation({
     mutationFn: async () =>
-      await api.submitFlatFeeLead({
-        name: draft.name,
-        phone: draft.phone,
-        email: draft.email,
-        truckType: draft.truckType as (typeof REVIEW_TRUCK_TYPES)[number],
-        mcNumber: draft.mcNumber,
-        ...guard.fields,
-      }),
+      await submitToFormspree(
+        `$120 Flat Fee Claim — ${draft.name}`,
+        {
+          name: draft.name,
+          phone: draft.phone,
+          email: draft.email,
+          truck_type: draft.truckType,
+        },
+        guard.honeypot,
+      ),
     onSuccess: () => {
       setSaved(true);
       setFormError("");
@@ -937,7 +995,7 @@ function FlatFeeClaim() {
   const submitClaim = () => {
     if (!draft.name.trim()) { setFormError("Please add your name."); return; }
     if (!draft.phone.trim()) { setFormError("Please add your phone number."); return; }
-    if (!draft.email.trim()) { setFormError("Please add your email address."); return; }
+    if (!/^\S+@\S+\.\S+$/.test(draft.email.trim())) { setFormError("Please add a valid email address."); return; }
     setFormError("");
     claim.mutate();
   };
@@ -948,29 +1006,13 @@ function FlatFeeClaim() {
     setFormError("");
   };
 
-  const mailtoHref = `mailto:${EMAIL}?subject=${encodeURIComponent(`$120 Flat Fee Claim — ${draft.name}`)}&body=${encodeURIComponent(
-    [
-      "Hi RoadxSolutions,",
-      "",
-      "I want to claim the $120 Flat Fee dispatch offer.",
-      "",
-      `Name: ${draft.name}`,
-      `Phone: ${draft.phone}`,
-      `Email: ${draft.email}`,
-      `Truck Type: ${draft.truckType}`,
-      `MC Number: ${draft.mcNumber || "—"}`,
-      "",
-      "Please contact me to get started.",
-    ].join("\n"),
-  )}`;
-
   return (
     <>
       <div className="mt-4">
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="rounded-md bg-white px-6 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-[#c8102e] shadow-lg shadow-black/30 hover:bg-[#f2f5f9]"
+          className="rounded-md bg-[var(--rx-claim-bg)] px-6 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-claim-ink)] shadow-lg shadow-black/20 hover:bg-[var(--rx-claim-hover)]"
         >
           Claim Your $120 Flat Fee
         </button>
@@ -988,41 +1030,32 @@ function FlatFeeClaim() {
 
             {!saved ? (
               <form
-                className="mt-5 space-y-3.5"
+                className="mt-6 space-y-5"
                 onSubmit={(e) => { e.preventDefault(); submitClaim(); }}
                 noValidate
               >
                 {guard.honeypotInput}
-                <p className="text-[15px] leading-relaxed text-[var(--color-mist)]">
-                  Fill in your basic details and we will contact you to start dispatching at the $120 flat fee. No upfront payment, no long-term contract.
-                </p>
                 <div>
-                  <label className={labelCls} htmlFor="flatfee-name">Full Name *</label>
-                  <input id="flatfee-name" {...FIELDS.submitFlatFeeLead.name} className={inputCls} placeholder="e.g. Mike Thompson" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} autoComplete="name" />
-                </div>
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <div>
-                    <label className={labelCls} htmlFor="flatfee-phone">Phone *</label>
-                    <input id="flatfee-phone" {...FIELDS.submitFlatFeeLead.phone} type="tel" className={inputCls} placeholder="(555) 123-4567" value={draft.phone} onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))} autoComplete="tel" />
-                  </div>
-                  <div>
-                    <label className={labelCls} htmlFor="flatfee-mc">MC Number</label>
-                    <input id="flatfee-mc" {...FIELDS.submitFlatFeeLead.mcNumber} className={inputCls} placeholder="e.g. 1234567" value={draft.mcNumber} onChange={(e) => setDraft((d) => ({ ...d, mcNumber: e.target.value }))} />
-                  </div>
+                  <label className={labelCls} htmlFor="flatfee-name">Name</label>
+                  <input id="flatfee-name" maxLength={120} required className={inputCls} value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} autoComplete="name" />
                 </div>
                 <div>
-                  <label className={labelCls} htmlFor="flatfee-email">Email *</label>
-                  <input id="flatfee-email" {...FIELDS.submitFlatFeeLead.email} type="email" className={inputCls} placeholder="you@company.com" value={draft.email} onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))} autoComplete="email" />
+                  <label className={labelCls} htmlFor="flatfee-phone">Phone</label>
+                  <input id="flatfee-phone" maxLength={40} required type="tel" className={inputCls} value={draft.phone} onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))} autoComplete="tel" />
                 </div>
                 <div>
-                  <label className={labelCls} htmlFor="flatfee-truck">Truck Type *</label>
+                  <label className={labelCls} htmlFor="flatfee-email">Email</label>
+                  <input id="flatfee-email" maxLength={160} required type="email" className={inputCls} value={draft.email} onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))} autoComplete="email" />
+                </div>
+                <div>
+                  <label className={labelCls} htmlFor="flatfee-truck">Truck Type</label>
                   <select id="flatfee-truck" className={inputCls} value={draft.truckType} onChange={(e) => setDraft((d) => ({ ...d, truckType: e.target.value }))}>
                     {REVIEW_TRUCK_TYPES.map((t) => (
                       <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
                 </div>
-                {formError && <p className="text-[15px] font-semibold text-[#c8102e]" role="alert">{formError}</p>}
+                {formError && <p className="text-[0.9375rem] font-semibold text-[#c8102e]" role="alert">{formError}</p>}
                 <button
                   type="submit"
                   disabled={claim.isPending}
@@ -1036,15 +1069,9 @@ function FlatFeeClaim() {
                 <p className="flex items-center gap-2 text-lg font-semibold text-[var(--color-paper)]" role="status">
                   <IconCheck className="h-6 w-6 text-[var(--color-gold)]" /> Your claim is in, {draft.name.split(" ")[0] || "driver"}.
                 </p>
-                <p className="mt-2 text-[15px] leading-relaxed text-[var(--color-mist)]">
-                  We saved your details and our team will contact you shortly. Want it in our email right now as well? Tap below — your mail app opens with everything filled in, addressed to {EMAIL}. Just press Send.
+                <p className="mt-2 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">
+                  We received your details by email and our team will contact you shortly to get you started at the $120 flat fee.
                 </p>
-                <a
-                  href={mailtoHref}
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-md bg-[var(--color-gold)] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)]"
-                >
-                  <IconMail className="h-5 w-5" /> Email My Details to RoadxSolutions
-                </a>
                 <button
                   type="button"
                   onClick={closeModal}
@@ -1064,14 +1091,8 @@ function FlatFeeClaim() {
 // Driver Recruitment "Apply Now" (owner's request, 2026-11-27): the red
 // "Apply Now" button under the Driver Recruitment banner at the very top
 // of the hero opens this form — the driver picks their license type and
-// their state, and enters their name and phone number. Submitting saves
-// the application to the owner's inbox (Driving Jobs tab, via
-// submitDriverApplication). As with the flat fee claim, the website
-// itself cannot send email, so the success step also gives the driver a
-// one-tap button that opens their own mail app with every detail
-// prefilled, addressed to the owner's email
-// (zackalbert.dispatch@gmail.com) — one tap on Send there and the same
-// information lands in the owner's email inbox too.
+// their state, and enters their name and phone number. Submitting sends
+// the application to the owner's email through Formspree.
 const LICENSE_TYPES = ["CDL Class A", "CDL Class B", "CDL Class C", "Non-CDL License", "No License Yet"] as const;
 
 const US_STATES = [
@@ -1097,19 +1118,22 @@ function DriverApplyNow() {
 
   const save = useMutation({
     mutationFn: async () =>
-      await api.submitDriverApplication({
-        name: draft.name,
-        phone: draft.phone,
-        licenseType: draft.licenseType as (typeof LICENSE_TYPES)[number],
-        state: draft.state as (typeof US_STATES)[number],
-        ...guard.fields,
-      }),
+      await submitToFormspree(
+        `Driving Jobs Application — ${draft.name}`,
+        {
+          name: draft.name,
+          phone: draft.phone,
+          license_type: draft.licenseType,
+          state: draft.state,
+        },
+        guard.honeypot,
+      ),
     onSuccess: () => {
       setSaved(true);
       setFormError("");
     },
     onError: (e) => {
-      setFormError(e instanceof Error ? e.message : "Your details could not be saved — please try again.");
+      setFormError(e instanceof Error ? e.message : "Your details could not be sent — please try again.");
     },
   });
 
@@ -1126,28 +1150,13 @@ function DriverApplyNow() {
     setFormError("");
   };
 
-  const mailtoHref = `mailto:${EMAIL}?subject=${encodeURIComponent(`Driving Jobs Application — ${draft.name}`)}&body=${encodeURIComponent(
-    [
-      "Hi RoadxSolutions,",
-      "",
-      "I am applying for the Driving Jobs — $200 offer.",
-      "",
-      `Name: ${draft.name}`,
-      `Phone: ${draft.phone}`,
-      `License: ${draft.licenseType}`,
-      `State: ${draft.state}`,
-      "",
-      "Please contact me about the driving job.",
-    ].join("\n"),
-  )}`;
-
   return (
     <>
-      <div className="mt-4">
+      <div className="mt-2.5">
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="w-full rounded-md bg-[#c8102e] px-6 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white shadow-lg shadow-black/20 hover:bg-[#a50d26] sm:w-auto"
+          className="w-full rounded-md bg-[#c8102e] px-5 py-2 font-condensed text-base font-bold uppercase tracking-wider text-white shadow-lg shadow-black/20 hover:bg-[#a50d26] sm:w-auto sm:text-lg"
         >
           Apply Now
         </button>
@@ -1159,32 +1168,29 @@ function DriverApplyNow() {
               <div>
                 <p className="font-condensed text-sm font-bold uppercase tracking-[0.2em] text-[#c8102e]">Driver Recruitment</p>
                 <h3 className="mt-1.5 font-serif text-3xl font-bold leading-tight text-[var(--color-paper)]">Driving Jobs — $200</h3>
-                <p className="mt-1 text-[15px] font-semibold text-[var(--color-mist)]">Our service charges · Paid by the driver — $100 now, $100 later. We handle everything.</p>
+                <p className="mt-1 text-[0.9375rem] font-semibold text-[var(--color-mist)]">Our service charges · Paid by the driver — $100 now, $100 later. We handle everything.</p>
               </div>
               <button type="button" onClick={closeModal} className="rounded-md border border-[var(--color-line)] px-3 py-1.5 text-[var(--color-paper)]" aria-label="Close the driving jobs form">✕</button>
             </div>
 
             {!saved ? (
               <form
-                className="mt-5 space-y-3.5"
+                className="mt-6 space-y-5"
                 onSubmit={(e) => { e.preventDefault(); submitSave(); }}
                 noValidate
               >
                 {guard.honeypotInput}
-                <p className="text-[15px] leading-relaxed text-[var(--color-mist)]">
-                  Tell us your license, your state, your name and your phone number — we will contact you about the driving job.
-                </p>
                 <div>
-                  <label className={labelCls} htmlFor="driver-name">Full Name *</label>
-                  <input id="driver-name" {...FIELDS.submitDriverApplication.name} className={inputCls} placeholder="e.g. Mike Thompson" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} autoComplete="name" />
+                  <label className={labelCls} htmlFor="driver-name">Name</label>
+                  <input id="driver-name" maxLength={120} required className={inputCls} value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} autoComplete="name" />
                 </div>
                 <div>
-                  <label className={labelCls} htmlFor="driver-phone">Phone Number *</label>
-                  <input id="driver-phone" {...FIELDS.submitDriverApplication.phone} type="tel" className={inputCls} placeholder="(555) 123-4567" value={draft.phone} onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))} autoComplete="tel" />
+                  <label className={labelCls} htmlFor="driver-phone">Phone</label>
+                  <input id="driver-phone" maxLength={40} required type="tel" className={inputCls} value={draft.phone} onChange={(e) => setDraft((d) => ({ ...d, phone: e.target.value }))} autoComplete="tel" />
                 </div>
-                <div className="grid gap-3.5 sm:grid-cols-2">
+                <div className="grid gap-5 sm:grid-cols-2">
                   <div>
-                    <label className={labelCls} htmlFor="driver-license">License *</label>
+                    <label className={labelCls} htmlFor="driver-license">License</label>
                     <select id="driver-license" className={inputCls} value={draft.licenseType} onChange={(e) => setDraft((d) => ({ ...d, licenseType: e.target.value }))}>
                       {LICENSE_TYPES.map((t) => (
                         <option key={t} value={t}>{t}</option>
@@ -1192,7 +1198,7 @@ function DriverApplyNow() {
                     </select>
                   </div>
                   <div>
-                    <label className={labelCls} htmlFor="driver-state">State *</label>
+                    <label className={labelCls} htmlFor="driver-state">State</label>
                     <select id="driver-state" className={inputCls} value={draft.state} onChange={(e) => setDraft((d) => ({ ...d, state: e.target.value }))}>
                       {US_STATES.map((s) => (
                         <option key={s} value={s}>{s}</option>
@@ -1200,7 +1206,7 @@ function DriverApplyNow() {
                     </select>
                   </div>
                 </div>
-                {formError && <p className="text-[15px] font-semibold text-[#c8102e]" role="alert">{formError}</p>}
+                {formError && <p className="text-[0.9375rem] font-semibold text-[#c8102e]" role="alert">{formError}</p>}
                 <button
                   type="submit"
                   disabled={save.isPending}
@@ -1214,15 +1220,9 @@ function DriverApplyNow() {
                 <p className="flex items-center gap-2 text-lg font-semibold text-[var(--color-paper)]" role="status">
                   <IconCheck className="h-6 w-6 text-[var(--color-gold)]" /> Application sent, {draft.name.split(" ")[0] || "driver"}.
                 </p>
-                <p className="mt-2 text-[15px] leading-relaxed text-[var(--color-mist)]">
-                  We received your details and our team will contact you shortly about the driving job. Want it in our email right now as well? Tap below — your mail app opens with everything filled in, addressed to {EMAIL}. Just press Send.
+                <p className="mt-2 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">
+                  We received your details by email and our team will contact you shortly about the driving job.
                 </p>
-                <a
-                  href={mailtoHref}
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-md bg-[var(--color-gold)] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)]"
-                >
-                  <IconMail className="h-5 w-5" /> Email My Details to RoadxSolutions
-                </a>
                 <button
                   type="button"
                   onClick={closeModal}
@@ -1241,38 +1241,38 @@ function DriverApplyNow() {
 
 function Hero({ onSelectTruck }: { onSelectTruck: (name: string) => void }) {
   return (
-    <section className="relative overflow-hidden">
+    <section className="relative overflow-hidden bg-[var(--color-night)]">
       <img src={heroImg} alt="" className="absolute inset-0 h-full w-full object-cover" />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#0a1f3d]/95 via-[#0a1f3d]/85 to-[#0a1f3d]/45" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#0a1f3d] via-transparent to-[#0a1f3d]/50" />
+      <div className="absolute inset-0 bg-[linear-gradient(to_right,var(--rx-hero-overlay-1),var(--rx-hero-overlay-2),var(--rx-hero-overlay-3))]" />
+      <div className="absolute inset-0 bg-[linear-gradient(to_top,var(--rx-hero-fade),transparent_55%,var(--rx-hero-overlay-3))]" />
       <div className="relative mx-auto max-w-7xl px-4 pb-10 pt-6 sm:pt-12 lg:pb-20 lg:pt-16">
         {/* Driving Jobs offer (owner's request, 2026-11-27) — kept at the
             very start of the hero, above everything else in it. Compact
             on phones so the headline stays close to the top. */}
-        <div className="mb-8 rounded-xl bg-white px-5 py-4 shadow-xl shadow-black/30 sm:mb-10 sm:rounded-2xl sm:px-6 sm:py-5">
-          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+        <div className="mb-6 rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-3 shadow-xl shadow-black/20 sm:mb-8 sm:px-5 sm:py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5">
             <div>
-              <p className="font-condensed text-[13px] font-bold uppercase tracking-[0.22em] text-[#c8102e] sm:text-sm">Driver Recruitment</p>
-              <p className="mt-1 font-serif text-2xl font-extrabold leading-none text-[#0a1f3d] sm:text-4xl">Driving Jobs — $200</p>
+              <p className="font-condensed text-[0.8125rem] font-bold uppercase tracking-[0.22em] text-[#c8102e] sm:text-sm">Driver Recruitment</p>
+              <p className="mt-0.5 font-serif text-xl font-extrabold leading-none text-[var(--color-ink)] sm:text-3xl">Driving Jobs — $200</p>
             </div>
             <div>
-              <p className="font-condensed text-lg font-bold uppercase tracking-wide text-[#0a1f3d] sm:text-xl">Our Service Charges · Paid by the Driver and Owner</p>
-              <p className="mt-0.5 text-[15px] font-semibold text-[#4c5a70]">$100 now, $100 later — we handle everything.</p>
+              <p className="font-condensed text-base font-bold uppercase tracking-wide text-[var(--color-ink)] sm:text-lg">Our Service Charges · Paid by the Driver and Owner</p>
+              <p className="text-sm font-semibold text-[var(--color-mist)]">$100 now, $100 later — we handle everything.</p>
             </div>
           </div>
           <DriverApplyNow />
         </div>
         <div className="grid items-center gap-10 lg:grid-cols-[1.25fr_1fr]">
           <div>
-            <p className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.25em] text-white">
+            <p className="inline-flex items-center gap-2 rounded-full border border-[var(--rx-hero-border)] bg-[var(--rx-hero-chip)] px-4 py-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.25em] text-[var(--rx-hero-ink)]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#c8102e]" /> Premium Dispatch Services
             </p>
-            <h1 className="mt-5 font-serif text-[38px] font-extrabold leading-[1.06] text-white sm:mt-6 sm:text-6xl xl:text-7xl">
+            <h1 className="mt-5 font-serif text-[2.375rem] font-extrabold leading-[1.06] text-[var(--rx-hero-ink)] sm:mt-6 sm:text-6xl xl:text-7xl">
               <AnimatedHeadingText segments={[{ text: "Move More." }]} />
-              <span className="block text-white"><AnimatedHeadingText segments={[{ text: "Earn More.", className: "underline decoration-[#c8102e] decoration-4 underline-offset-4 sm:decoration-[6px] sm:underline-offset-8" }]} /></span>
+              <span className="block text-[var(--rx-hero-ink)]"><AnimatedHeadingText segments={[{ text: "Earn More.", className: "underline decoration-[#c8102e] decoration-4 underline-offset-4 sm:decoration-[6px] sm:underline-offset-8" }]} /></span>
               <AnimatedHeadingText segments={[{ text: "Stress Less." }]} />
             </h1>
-            <p className="mt-5 max-w-xl text-base leading-relaxed text-white/85 sm:mt-7 sm:text-lg">
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-[var(--rx-hero-muted)] sm:mt-7 sm:text-lg">
               RoadxSolutions puts you in the driver's seat. We handle the loads, the paperwork and the
               negotiations — so you can focus on what you do best: hauling freight and building your business.
             </p>
@@ -1280,25 +1280,25 @@ function Hero({ onSelectTruck }: { onSelectTruck: (name: string) => void }) {
               <button type="button" onClick={() => scrollToId("quote")} className="w-full rounded-md bg-[var(--color-gold)] px-7 py-3.5 text-center font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] sm:w-auto">
                 Start Dispatching Today
               </button>
-              <button type="button" onClick={() => scrollToId("services")} className="w-full rounded-md border border-white/40 bg-black/30 px-7 py-3.5 text-center font-condensed text-lg font-bold uppercase tracking-wider text-white hover:border-[#c8102e] hover:text-white sm:w-auto">
+              <button type="button" onClick={() => scrollToId("services")} className="w-full rounded-md border border-[var(--rx-hero-border)] bg-[var(--rx-hero-ghost-bg)] px-7 py-3.5 text-center font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-hero-ink)] hover:border-[#c8102e] hover:text-[var(--rx-hero-ink)] sm:w-auto">
                 View Services
               </button>
             </div>
-            <dl className="mt-9 grid max-w-lg grid-cols-3 gap-3 border-t border-white/15 pt-5 sm:mt-12 sm:gap-4 sm:pt-6">
+            <dl className="mt-9 grid max-w-lg grid-cols-3 gap-3 border-t border-[var(--rx-hero-border)] pt-5 sm:mt-12 sm:gap-4 sm:pt-6">
               <div>
                 <dt className="sr-only">Carrier retention</dt>
-                <dd className="font-serif text-2xl font-bold text-white min-[420px]:text-3xl sm:text-4xl">98%</dd>
-                <dd className="mt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Carrier Retention</dd>
+                <dd className="font-serif text-2xl font-bold text-[var(--rx-hero-ink)] min-[420px]:text-3xl sm:text-4xl">98%</dd>
+                <dd className="mt-1 text-[0.6875rem] font-semibold uppercase tracking-[0.18em] text-[var(--rx-hero-muted)]">Carrier Retention</dd>
               </div>
               <div>
                 <dt className="sr-only">Dispatcher support</dt>
-                <dd className="font-serif text-2xl font-bold text-white min-[420px]:text-3xl sm:text-4xl">24/7</dd>
-                <dd className="mt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Dispatcher Support</dd>
+                <dd className="font-serif text-2xl font-bold text-[var(--rx-hero-ink)] min-[420px]:text-3xl sm:text-4xl">24/7</dd>
+                <dd className="mt-1 text-[0.6875rem] font-semibold uppercase tracking-[0.18em] text-[var(--rx-hero-muted)]">Dispatcher Support</dd>
               </div>
               <div>
                 <dt className="sr-only">Upfront cost</dt>
-                <dd className="font-serif text-2xl font-bold text-white min-[420px]:text-3xl sm:text-4xl">$0</dd>
-                <dd className="mt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/70">Upfront Cost</dd>
+                <dd className="font-serif text-2xl font-bold text-[var(--rx-hero-ink)] min-[420px]:text-3xl sm:text-4xl">$0</dd>
+                <dd className="mt-1 text-[0.6875rem] font-semibold uppercase tracking-[0.18em] text-[var(--rx-hero-muted)]">Upfront Cost</dd>
               </div>
             </dl>
           </div>
@@ -1309,7 +1309,7 @@ function Hero({ onSelectTruck }: { onSelectTruck: (name: string) => void }) {
           </div>
         </div>
       </div>
-      <div className="relative border-t border-white/10 bg-[#071630]">
+      <div className="relative border-t border-[var(--rx-header-border)] bg-[var(--rx-strip-bg)]">
         {/* On phones the strip auto-scrolls (rotates) on its own: the list
             is duplicated inside a track that slides -50% and loops, so it
             keeps moving without the visitor swiping. Each item carries its
@@ -1319,7 +1319,7 @@ function Hero({ onSelectTruck }: { onSelectTruck: (name: string) => void }) {
             same truck types are tappable in the Transport Types tabs below
             (and in the desktop row here). */}
         <div className="overflow-hidden py-2.5 sm:hidden" role="marquee" aria-label="Truck types we dispatch">
-          <div className="rx-marquee-track flex w-max items-center text-center font-condensed text-base font-semibold uppercase tracking-[0.2em] text-white/75">
+          <div className="rx-marquee-track flex w-max items-center text-center font-condensed text-base font-semibold uppercase tracking-[0.2em] text-[var(--rx-inverse-muted)]">
             {[...TRUCK_STRIP_TYPES, ...TRUCK_STRIP_TYPES].map((t, i) => (
               <span key={`${t}-${i}`} aria-hidden={i >= TRUCK_STRIP_TYPES.length || undefined} className="flex shrink-0 items-center gap-6 pr-6">
                 <span className="py-1.5">{t}</span>
@@ -1329,10 +1329,10 @@ function Hero({ onSelectTruck }: { onSelectTruck: (name: string) => void }) {
           </div>
         </div>
         {/* Desktop keeps the static centered row. */}
-        <div className="mx-auto hidden max-w-7xl flex-nowrap items-center justify-center gap-x-8 px-4 py-3 text-center font-condensed text-base font-semibold uppercase tracking-[0.2em] text-white/75 sm:flex">
+        <div className="mx-auto hidden max-w-7xl flex-nowrap items-center justify-center gap-x-8 px-4 py-3 text-center font-condensed text-base font-semibold uppercase tracking-[0.2em] text-[var(--rx-inverse-muted)] sm:flex">
           {TRUCK_STRIP_TYPES.map((t) => (
             <span key={t} className="flex shrink-0 items-center gap-8">
-              <button type="button" onClick={() => onSelectTruck(t)} aria-label={`View ${t} truck details`} className="py-1.5 font-condensed text-base font-semibold uppercase tracking-[0.2em] text-white/75 underline-offset-4 hover:text-white hover:underline">
+              <button type="button" onClick={() => onSelectTruck(t)} aria-label={`View ${t} truck details`} className="py-1.5 font-condensed text-base font-semibold uppercase tracking-[0.2em] text-[var(--rx-inverse-muted)] underline-offset-4 hover:text-[var(--rx-inverse-ink)] hover:underline">
                 {t}
               </button>
               <span className="text-[#c8102e]" aria-hidden="true">•</span>
@@ -1348,8 +1348,8 @@ function Hero({ onSelectTruck }: { onSelectTruck: (name: string) => void }) {
 
 function Services() {
   return (
-    <section id="services" className="relative scroll-mt-28 overflow-hidden bg-[var(--color-night)] py-12 sm:py-16 lg:py-24">
-      <GiantWord word="Services" className="right-0 top-0 text-[24vw] text-[#0a1f3d]/[0.05] lg:text-[15rem]" />
+    <section id="services" className="relative scroll-mt-28 overflow-hidden bg-[var(--color-night)] pb-6 pt-12 sm:pb-8 sm:pt-16 lg:pb-10 lg:pt-24">
+      <GiantWord word="Services" className="right-0 top-0 text-[24vw] text-[var(--color-paper)]/[0.05] lg:text-[15rem]" />
       <div className="relative mx-auto max-w-7xl px-4">
         <div className="mx-auto max-w-2xl text-center">
           <div className="flex justify-center"><Kicker>Our Services</Kicker></div>
@@ -1363,7 +1363,7 @@ function Services() {
         <div className="mt-8 grid gap-5 sm:mt-12 md:grid-cols-2">
           {CORE_SERVICES.map((s) => (
             <article key={s.n} className="group relative overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-7 shadow-[0_12px_32px_rgba(10,31,61,0.07)] transition-colors hover:border-[var(--color-gold)]/60">
-              <span className="pointer-events-none absolute -top-3 right-4 font-serif text-7xl font-bold text-[#0a1f3d]/[0.05]" aria-hidden="true">{s.n}</span>
+              <span className="pointer-events-none absolute -top-3 right-4 font-serif text-7xl font-bold text-[var(--color-paper)]/[0.05]" aria-hidden="true">{s.n}</span>
               <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--color-gold)]/40 bg-[var(--color-gold)]/10 text-[var(--color-gold)]">
                 <IconTruck className="h-6 w-6" />
               </div>
@@ -1371,7 +1371,7 @@ function Services() {
               <p className="mt-3 leading-relaxed text-[var(--color-mist)]">{s.desc}</p>
               <ul className="mt-5 space-y-2.5">
                 {s.points.map((p) => (
-                  <li key={p} className="flex items-start gap-3 text-[15px] text-[var(--color-paper)]/85">
+                  <li key={p} className="flex items-start gap-3 text-[0.9375rem] text-[var(--color-paper)]/85">
                     <span className="mt-[11px] h-px w-4 shrink-0 bg-[var(--color-gold)]" aria-hidden="true" /> {p}
                   </li>
                 ))}
@@ -1398,7 +1398,7 @@ function Services() {
                 <h4 className="flex items-center gap-2.5 font-condensed text-xl font-bold uppercase tracking-wide text-[var(--color-paper)]">
                   <IconCheck className="h-5 w-5 shrink-0 text-[var(--color-gold)]" /> {b.title}
                 </h4>
-                <p className="mt-2.5 text-[15px] leading-relaxed text-[var(--color-mist)]">{b.desc}</p>
+                <p className="mt-2.5 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">{b.desc}</p>
                 <a href={serviceHref(b.slug)} className="mt-4 inline-flex items-center gap-2 py-1 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]" aria-label={`${b.title} — view service page`}>
                   View Service <IconArrow className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </a>
@@ -1418,28 +1418,28 @@ function ServicePage({ service, onBackToServices, onGoSection }: { service: Serv
   return (
     <div>
       {/* hero band */}
-      <section className="bg-[#0a1f3d] py-12 lg:py-16">
+      <section className="bg-[var(--rx-inverse-bg)] py-12 lg:py-16">
         <div className="mx-auto max-w-7xl px-4">
-          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-[13px] font-semibold uppercase tracking-wider text-white/60">
-            <button type="button" onClick={onBackToServices} className="py-1 hover:text-white">Home</button>
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-[0.8125rem] font-semibold uppercase tracking-wider text-[var(--rx-inverse-muted)]">
+            <button type="button" onClick={onBackToServices} className="py-1 hover:text-[var(--rx-inverse-ink)]">Home</button>
             <span aria-hidden="true" className="text-[#c8102e]">/</span>
-            <button type="button" onClick={onBackToServices} className="py-1 hover:text-white">Complete Logistics Support</button>
+            <button type="button" onClick={onBackToServices} className="py-1 hover:text-[var(--rx-inverse-ink)]">Complete Logistics Support</button>
             <span aria-hidden="true" className="text-[#c8102e]">/</span>
-            <span className="py-1 text-white" aria-current="page">{service.title}</span>
+            <span className="py-1 text-[var(--rx-inverse-ink)]" aria-current="page">{service.title}</span>
           </nav>
-          <button type="button" onClick={onBackToServices} className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/30 px-4 py-2 text-sm font-bold uppercase tracking-wider text-white hover:border-[#c8102e]" aria-label="Back to all services in Complete Logistics Support">
+          <button type="button" onClick={onBackToServices} className="mt-6 inline-flex items-center gap-2 rounded-full border border-[var(--rx-inverse-border)] px-4 py-2 text-sm font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)] hover:border-[#c8102e]" aria-label="Back to all services in Complete Logistics Support">
             ← All Services
           </button>
-          <h1 className="mt-6 max-w-3xl font-serif text-3xl font-bold leading-tight text-white sm:text-5xl">{service.title}</h1>
-          <p className="mt-3 font-condensed text-2xl font-bold uppercase tracking-wide text-white">
+          <h1 className="mt-6 max-w-3xl font-serif text-3xl font-bold leading-tight text-[var(--rx-inverse-ink)] sm:text-5xl">{service.title}</h1>
+          <p className="mt-3 font-condensed text-2xl font-bold uppercase tracking-wide text-[var(--rx-inverse-ink)]">
             {service.tagline} — <span className="text-[#c8102e]">handled under one roof.</span>
           </p>
-          <p className="mt-4 max-w-2xl text-lg leading-relaxed text-white/80">{service.desc}</p>
+          <p className="mt-4 max-w-2xl text-lg leading-relaxed text-[var(--rx-inverse-muted)]">{service.desc}</p>
           <div className="mt-8 flex flex-wrap gap-3">
             <button type="button" onClick={() => onGoSection("quote")} className="rounded-md bg-[var(--color-gold)] px-7 py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)]">
               Get a Quote
             </button>
-            <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md border border-white/40 px-7 py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:border-[#c8102e]">
+            <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md border border-[var(--rx-inverse-border)] px-7 py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)] hover:border-[#c8102e]">
               <IconWhatsApp className="h-5 w-5" /> WhatsApp Us
             </a>
           </div>
@@ -1490,7 +1490,7 @@ function ServicePage({ service, onBackToServices, onGoSection }: { service: Serv
                   </li>
                 ))}
               </ul>
-              <button type="button" onClick={() => onGoSection("contact")} className="mt-7 flex w-full items-center justify-center gap-2 rounded-md bg-[#0a1f3d] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[#071630]">
+              <button type="button" onClick={() => onGoSection("contact")} className="mt-7 flex w-full items-center justify-center gap-2 rounded-md bg-[var(--rx-navy-button-bg)] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--rx-navy-button-hover)]">
                 Talk to Our Team <IconArrow className="h-4 w-4" />
               </button>
             </div>
@@ -1505,7 +1505,7 @@ function ServicePage({ service, onBackToServices, onGoSection }: { service: Serv
                 <article key={st.title} className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6">
                   <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-gold)] font-condensed text-xl font-bold text-white">{i + 1}</span>
                   <h3 className="mt-4 font-serif text-xl font-bold text-[var(--color-paper)]">{st.title}</h3>
-                  <p className="mt-2 text-[15px] leading-relaxed text-[var(--color-mist)]">{st.desc}</p>
+                  <p className="mt-2 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">{st.desc}</p>
                 </article>
               ))}
             </div>
@@ -1517,11 +1517,11 @@ function ServicePage({ service, onBackToServices, onGoSection }: { service: Serv
       <section className="bg-[var(--color-night)] py-14 lg:py-20">
         <div className="mx-auto max-w-7xl px-4">
           <div className="grid gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-            <div className="h-fit rounded-2xl bg-[#0a1f3d] p-7">
-              <h2 className="font-condensed text-2xl font-bold uppercase tracking-wide text-white">{service.docsTitle}</h2>
+            <div className="h-fit rounded-2xl border border-[var(--rx-inverse-border)] bg-[var(--rx-inverse-bg)] p-7">
+              <h2 className="font-condensed text-2xl font-bold uppercase tracking-wide text-[var(--rx-inverse-ink)]">{service.docsTitle}</h2>
               <ul className="mt-5 space-y-3.5">
                 {service.docs.map((d) => (
-                  <li key={d} className="flex items-start gap-3 leading-relaxed text-white/90">
+                  <li key={d} className="flex items-start gap-3 leading-relaxed text-[var(--rx-inverse-muted)]">
                     <IconCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#c8102e]" /> {d}
                   </li>
                 ))}
@@ -1564,21 +1564,21 @@ function ServicePage({ service, onBackToServices, onGoSection }: { service: Serv
                 <h3 className="flex items-center gap-2.5 font-condensed text-xl font-bold uppercase tracking-wide text-[var(--color-paper)]">
                   <IconCheck className="h-5 w-5 shrink-0 text-[var(--color-gold)]" /> {o.title}
                 </h3>
-                <p className="mt-2.5 text-[15px] leading-relaxed text-[var(--color-mist)]">{o.desc}</p>
+                <p className="mt-2.5 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">{o.desc}</p>
                 <span className="mt-4 inline-flex items-center gap-2 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)]">
                   View Service <IconArrow className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </span>
               </a>
             ))}
           </div>
-          <div className="mt-12 rounded-2xl bg-[#0a1f3d] p-7 text-center sm:p-10">
-            <p className="font-serif text-3xl font-bold text-white sm:text-4xl">Need {service.title} handled for you?</p>
-            <p className="mx-auto mt-3 max-w-xl text-white/75">Dispatch is just the start — add {service.title} to your RoadxSolutions support and run everything under one roof. $0 upfront, no long-term contract.</p>
+          <div className="mt-12 rounded-2xl border border-[var(--rx-inverse-border)] bg-[var(--rx-inverse-bg)] p-7 text-center sm:p-10">
+            <p className="font-serif text-3xl font-bold text-[var(--rx-inverse-ink)] sm:text-4xl">Need {service.title} handled for you?</p>
+            <p className="mx-auto mt-3 max-w-xl text-[var(--rx-inverse-muted)]">Dispatch is just the start — add {service.title} to your RoadxSolutions support and run everything under one roof. $0 upfront, no long-term contract.</p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <button type="button" onClick={() => onGoSection("quote")} className="rounded-md bg-[var(--color-gold)] px-7 py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)]">
                 Request My Free Quote
               </button>
-              <button type="button" onClick={onBackToServices} className="rounded-md border border-white/40 px-7 py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:border-[#c8102e]">
+              <button type="button" onClick={onBackToServices} className="rounded-md border border-[var(--rx-inverse-border)] px-7 py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)] hover:border-[#c8102e]">
                 All Services
               </button>
             </div>
@@ -1593,7 +1593,7 @@ function ServicePage({ service, onBackToServices, onGoSection }: { service: Serv
 
 function About() {
   return (
-    <section id="about" className="scroll-mt-28 bg-white py-12 sm:py-16 text-[var(--color-ink)] lg:py-24">
+    <section id="about" className="scroll-mt-28 bg-[var(--color-night)] pb-12 pt-6 text-[var(--color-ink)] sm:pb-16 sm:pt-8 lg:pb-24 lg:pt-10">
       <div className="mx-auto max-w-7xl px-4">
         <div className="mx-auto max-w-3xl text-center">
           <div className="flex justify-center"><Kicker dark={false}>About Us</Kicker></div>
@@ -1608,11 +1608,11 @@ function About() {
         </div>
         <div className="relative mt-12 overflow-hidden rounded-2xl">
           <img src={aboutImg} alt="Aerial view of a fleet of semi trucks parked in rows" className="h-72 w-full object-cover sm:h-96 lg:h-[28rem]" />
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent p-6 pt-20 sm:p-8">
-            <p className="max-w-xl font-condensed text-3xl font-bold uppercase leading-tight text-white sm:text-4xl">
+          <div className="absolute inset-x-0 bottom-0 bg-[linear-gradient(to_top,var(--rx-about-shade-1),var(--rx-about-shade-2)_55%,transparent)] p-6 pt-20 sm:p-8">
+            <p className="max-w-xl font-condensed text-3xl font-bold uppercase leading-tight text-[var(--rx-hero-ink)] sm:text-4xl">
               More than dispatch.<br />We move your business forward.
             </p>
-            <div className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-white/85">
+            <div className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-[var(--rx-hero-muted)]">
               <span className="flex items-center gap-2"><IconShield className="h-5 w-5 text-[#c8102e]" /> No forced dispatch — ever</span>
               <span className="flex items-center gap-2"><IconClock className="h-5 w-5 text-[#c8102e]" /> 24/7 after-hours support</span>
               <span className="flex items-center gap-2"><IconCheck className="h-5 w-5 text-[#c8102e]" /> Broker credit checks on every load</span>
@@ -1629,11 +1629,11 @@ function About() {
 function TruckTypes({ onQuote, active, onSelect }: { onQuote: (truckType: string) => void; active: number; onSelect: (index: number) => void }) {
   const t = TRUCK_TYPES[active] ?? TRUCK_TYPES[0]!;
   return (
-    <section id="truck-types" className="relative scroll-mt-28 overflow-hidden bg-[#0a1f3d] py-12 sm:py-16 lg:py-24">
-      <GiantWord word="Trucks" className="right-0 top-0 text-[24vw] text-white/[0.05] lg:text-[15rem]" />
+    <section id="truck-types" className="relative scroll-mt-28 overflow-hidden bg-[var(--rx-inverse-bg)] py-12 sm:py-16 lg:py-24">
+      <GiantWord word="Trucks" className="right-0 top-0 text-[24vw] text-[var(--color-paper)]/[0.05] lg:text-[15rem]" />
       <div className="relative mx-auto max-w-7xl px-4">
         <Kicker onDark>Transport Types</Kicker>
-        <h2 className="mt-4 max-w-3xl font-condensed text-3xl font-bold uppercase leading-[1.02] text-white sm:text-6xl">
+        <h2 className="mt-4 max-w-3xl font-condensed text-3xl font-bold uppercase leading-[1.02] text-[var(--rx-inverse-ink)] sm:text-6xl">
           <AnimatedHeadingText scramble segments={[{ text: "Reliable Solutions for Every Truck Operation" }]} />
         </h2>
         <div className="mt-10 flex flex-wrap gap-2" role="tablist" aria-label="Truck types">
@@ -1645,7 +1645,7 @@ function TruckTypes({ onQuote, active, onSelect }: { onQuote: (truckType: string
               aria-selected={i === active}
               onClick={() => onSelect(i)}
               className={`rounded-full px-4 py-2.5 font-condensed text-base font-bold uppercase tracking-wider transition-colors ${
-                i === active ? "bg-[var(--color-gold)] text-white" : "border border-white/25 text-white/80 hover:border-[#c8102e] hover:text-white"
+                i === active ? "bg-[var(--color-gold)] text-white" : "border border-[var(--rx-inverse-border)] bg-[var(--color-panel)] text-[var(--rx-inverse-muted)] hover:border-[#c8102e] hover:text-[var(--rx-inverse-ink)]"
               }`}
             >
               {tt.name}
@@ -1657,19 +1657,19 @@ function TruckTypes({ onQuote, active, onSelect }: { onQuote: (truckType: string
             {String(active + 1).padStart(2, "0")}
           </span>
           <div>
-            <h3 className="font-serif text-3xl font-bold text-white sm:text-4xl">{t.name} Truck</h3>
-            <p className="mt-2 text-xs font-bold uppercase tracking-[0.25em] text-white">{t.tagline}</p>
-            <p className="mt-4 leading-relaxed text-white/75">{t.desc}</p>
+            <h3 className="font-serif text-3xl font-bold text-[var(--rx-inverse-ink)] sm:text-4xl">{t.name} Truck</h3>
+            <p className="mt-2 text-xs font-bold uppercase tracking-[0.25em] text-[var(--color-gold)]">{t.tagline}</p>
+            <p className="mt-4 leading-relaxed text-[var(--rx-inverse-muted)]">{t.desc}</p>
             <div className="mt-5 flex flex-wrap gap-2">
               {t.freight.map((f) => (
-                <span key={f} className="rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-semibold text-white/85">{f}</span>
+                <span key={f} className="rounded-full bg-[var(--rx-inverse-chip)] px-3 py-1.5 text-[0.8125rem] font-semibold text-[var(--rx-inverse-muted)]">{f}</span>
               ))}
             </div>
-            <button type="button" onClick={() => onQuote(t.name)} className="mt-7 flex w-full items-center justify-center gap-2 rounded-full border border-white/35 px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-white hover:border-[#c8102e] hover:text-white sm:inline-flex sm:w-auto">
+            <button type="button" onClick={() => onQuote(t.name)} className="mt-7 flex w-full items-center justify-center gap-2 rounded-full border border-[var(--rx-inverse-border)] bg-[var(--color-panel)] px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)] hover:border-[#c8102e] hover:text-[var(--rx-inverse-ink)] sm:inline-flex sm:w-auto">
               Get a Quote <IconArrow className="h-4 w-4" />
             </button>
           </div>
-          <img src={t.img} alt={t.alt} className="h-64 w-full rounded-xl bg-[#e6ecf3] object-contain sm:h-80" style={{ clipPath: "polygon(24px 0, 100% 0, 100% 100%, 0 100%, 0 24px)" }} />
+          <img src={t.img} alt={t.alt} className="rx-truck-image h-64 w-full rounded-xl border border-[var(--rx-inverse-border)] bg-[var(--rx-truck-image-bg)] object-contain sm:h-80" style={{ clipPath: "polygon(24px 0, 100% 0, 100% 100%, 0 100%, 0 24px)" }} />
         </div>
       </div>
     </section>
@@ -1688,7 +1688,7 @@ const WHY_POINTS = [
 function WhyUs() {
   return (
     <section id="why-us" className="relative scroll-mt-28 overflow-hidden bg-[var(--color-coal)] py-12 sm:py-16 lg:py-24">
-      <GiantWord word="Dispatch" className="left-0 top-0 text-[22vw] text-[#0a1f3d]/[0.05] lg:text-[14rem]" />
+      <GiantWord word="Dispatch" className="left-0 top-0 text-[22vw] text-[var(--color-paper)]/[0.05] lg:text-[14rem]" />
       <div className="relative mx-auto max-w-7xl px-4">
         <div className="grid gap-12 lg:grid-cols-2">
           <div>
@@ -1724,19 +1724,19 @@ function WhyUs() {
             <div className="grid grid-cols-2 gap-4">
               <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 text-center">
                 <p className="font-serif text-4xl font-bold text-[var(--color-gold)]">24/7</p>
-                <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Dispatcher Support</p>
+                <p className="mt-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Dispatcher Support</p>
               </div>
               <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 text-center">
                 <p className="font-serif text-4xl font-bold text-[var(--color-gold)]">$0</p>
-                <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Upfront Cost</p>
+                <p className="mt-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Upfront Cost</p>
               </div>
               <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 text-center">
                 <p className="font-serif text-4xl font-bold text-[var(--color-gold)]">7</p>
-                <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Truck Types Covered</p>
+                <p className="mt-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Truck Types Covered</p>
               </div>
               <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 text-center">
                 <p className="font-serif text-4xl font-bold text-[var(--color-gold)]">1st</p>
-                <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Week Free to Prove It</p>
+                <p className="mt-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.2em] text-[var(--color-paper)]/75">Week Free to Prove It</p>
               </div>
             </div>
           </div>
@@ -1763,7 +1763,7 @@ function Calculator() {
     return { fee: fee * trucks, keep: keep * trucks, month: (keep * trucks * 52) / 12, year: keep * trucks * 52 };
   }, [gross, feePct, trucks]);
   return (
-    <section id="calculator" className="scroll-mt-28 bg-white py-12 sm:py-16 text-[var(--color-ink)] lg:py-24">
+    <section id="calculator" className="scroll-mt-28 bg-[var(--color-night)] py-12 sm:py-16 text-[var(--color-ink)] lg:py-24">
       <div className="mx-auto max-w-7xl px-4">
         <div className="grid items-center gap-10 lg:grid-cols-2">
           <div>
@@ -1799,27 +1799,27 @@ function Calculator() {
               </div>
             </div>
           </div>
-          <div className="rounded-2xl bg-[#0a1f3d] p-5 text-white sm:p-9">
-            <p className="text-xs font-bold uppercase tracking-[0.25em] text-white">Your take-home</p>
-            <p className="mt-3 font-serif text-4xl font-bold text-white min-[420px]:text-5xl sm:text-6xl">{fmt(calc.keep)}<span className="text-xl text-white/60"> /week</span></p>
-            <dl className="mt-8 space-y-4 border-t border-white/12 pt-6">
+          <div className="rounded-2xl border border-[var(--rx-inverse-border)] bg-[var(--rx-inverse-bg)] p-5 text-[var(--rx-inverse-ink)] sm:p-9">
+            <p className="text-xs font-bold uppercase tracking-[0.25em] text-[var(--color-gold)]">Your take-home</p>
+            <p className="mt-3 font-serif text-4xl font-bold text-[var(--rx-inverse-ink)] min-[420px]:text-5xl sm:text-6xl">{fmt(calc.keep)}<span className="text-xl text-[var(--rx-inverse-faint)]"> /week</span></p>
+            <dl className="mt-8 space-y-4 border-t border-[var(--rx-inverse-border)] pt-6">
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                <dt className="text-white/70">Dispatch fee ({feePct}% of gross)</dt>
-                <dd className="font-condensed text-2xl font-bold text-white">−{fmt(calc.fee)}/wk</dd>
+                <dt className="text-[var(--rx-inverse-muted)]">Dispatch fee ({feePct}% of gross)</dt>
+                <dd className="font-condensed text-2xl font-bold text-[var(--rx-inverse-ink)]">−{fmt(calc.fee)}/wk</dd>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                <dt className="text-white/70">You keep — monthly</dt>
+                <dt className="text-[var(--rx-inverse-muted)]">You keep — monthly</dt>
                 <dd className="font-condensed text-2xl font-bold">{fmt(calc.month)}</dd>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                <dt className="text-white/70">You keep — yearly</dt>
+                <dt className="text-[var(--rx-inverse-muted)]">You keep — yearly</dt>
                 <dd className="font-condensed text-2xl font-bold">{fmt(calc.year)}</dd>
               </div>
             </dl>
             <button type="button" onClick={() => scrollToId("quote")} className="mt-8 flex w-full items-center justify-center gap-2 rounded-md bg-[var(--color-gold)] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)]">
               Get My Exact Quote <IconArrow className="h-4 w-4" />
             </button>
-            <p className="mt-3 text-center text-[13px] text-white/50">Estimates only — your dispatcher confirms your exact rate before you start.</p>
+            <p className="mt-3 text-center text-[0.8125rem] text-[var(--rx-inverse-faint)]">Estimates only — your dispatcher confirms your exact rate before you start.</p>
           </div>
         </div>
       </div>
@@ -1853,44 +1853,24 @@ function DocUploadForm() {
   const guard = useBotGuard();
   useEffect(() => { if (open) guard.reset(); }, [open]);
   const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [selectedDocs, setSelectedDocs] = useState<string[]>([]);
   const [picked, setPicked] = useState<PickedDoc[]>([]);
   const [error, setError] = useState("");
-  const [progress, setProgress] = useState(0);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
-
-  const toggleDoc = (value: string, checked: boolean) => {
-    setError("");
-    if (checked) {
-      setSelectedDocs((prev) => (prev.includes(value) ? prev : [...prev, value]));
-    } else {
-      setSelectedDocs((prev) => prev.filter((d) => d !== value));
-      // Files picked for a document the carrier just unticked are removed,
-      // so what uploads always matches the ticked checkboxes.
-      setPicked((prev) => prev.filter((p) => p.documentType !== value));
-    }
-  };
 
   const upload = useMutation({
     mutationFn: async (): Promise<{ count: number }> => {
-      let done = 0;
-      for (const p of picked) {
-        const { dataBase64 } = await fileToBase64(p.file);
-        await api.uploadDocument({
+      await submitToFormspree(
+        `Setup Documents — ${name.trim()}`,
+        {
           name: name.trim(),
-          phone: phone.trim(),
           email: email.trim(),
-          documentType: p.documentType as "MC Authority Letter",
-          fileName: p.file.name,
-          dataBase64,
-          ...guard.fields,
-        });
-        done += 1;
-        setProgress(done);
-      }
-      return { count: done };
+          documents: picked.map((p) => `${docUploadLabel(p.documentType)}: ${p.file.name}`).join("\n"),
+        },
+        guard.honeypot,
+        picked.map((p) => ({ file: p.file, label: docUploadLabel(p.documentType) })),
+      );
+      return { count: picked.length };
     },
     onError: (e) => setError(e instanceof Error ? e.message : "The upload didn't go through — please try again, or send the documents on WhatsApp instead."),
   });
@@ -1916,23 +1896,14 @@ function DocUploadForm() {
     setError("");
     if (!name.trim()) { setError("Please enter your name."); return; }
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) { setError("Please enter a valid email address."); return; }
-    if (selectedDocs.length === 0) { setError("Please tick at least one document you are uploading."); return; }
-    if (picked.length === 0) { setError("Please choose the file for each document you ticked."); return; }
-    const missing = selectedDocs.filter((d) => !picked.some((p) => p.documentType === d));
-    if (missing.length > 0) {
-      setError(`Please choose a file for: ${missing.map((d) => docUploadLabel(d)).join(", ")}.`);
-      return;
-    }
-    setProgress(0);
+    if (picked.length === 0) { setError("Please choose at least one document file."); return; }
     upload.mutate();
   };
 
   const resetAll = () => {
     upload.reset();
-    setSelectedDocs([]);
     setPicked([]);
     setError("");
-    setProgress(0);
   };
 
   return (
@@ -1941,7 +1912,7 @@ function DocUploadForm() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-center gap-2 rounded-md border-2 border-[var(--color-paper)] py-3 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--color-paper)] transition-colors hover:bg-[var(--color-paper)] hover:text-white"
+        className="flex w-full items-center justify-center gap-2 rounded-md border-2 border-[var(--color-paper)] py-3 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--color-paper)] transition-colors hover:bg-[var(--color-paper)] hover:text-[var(--color-night)]"
       >
         <IconUpload className="h-5 w-5" /> Upload Your Documents
         <IconChevron className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
@@ -1952,7 +1923,7 @@ function DocUploadForm() {
             <div className="text-center" role="status">
               <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-gold)]/15 text-[var(--color-gold)]"><IconCheck className="h-6 w-6" /></span>
               <p className="mt-3 font-serif text-xl font-bold text-[var(--color-paper)]">Documents Received!</p>
-              <p className="mt-1.5 text-[15px] leading-relaxed text-[var(--color-mist)]">
+              <p className="mt-1.5 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">
                 We received {upload.data.count} {upload.data.count === 1 ? "document" : "documents"} from you. Our team will review them and reach out shortly to get your setup finished.
               </p>
               <button type="button" onClick={resetAll} className="mt-4 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)] underline underline-offset-4 hover:text-[var(--color-goldsoft)]">
@@ -1962,104 +1933,66 @@ function DocUploadForm() {
           ) : (
             <form onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
               {guard.honeypotInput}
-              <div className="space-y-3.5">
+              <div className="space-y-5">
                 <div>
-                  <label className={labelCls} htmlFor="doc-name">Your Name *</label>
-                  <input id="doc-name" {...FIELDS.uploadDocument.name} className={inputCls} placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                  <label className={labelCls} htmlFor="doc-name">Name</label>
+                  <input id="doc-name" maxLength={120} required className={inputCls} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
                 </div>
                 <div>
-                  <label className={labelCls} htmlFor="doc-phone">Phone</label>
-                  <input id="doc-phone" {...FIELDS.uploadDocument.phone} className={inputCls} placeholder="(555) 000-0000" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
+                  <label className={labelCls} htmlFor="doc-email">Email</label>
+                  <input id="doc-email" maxLength={160} required type="email" className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
                 </div>
                 <div>
-                  <label className={labelCls} htmlFor="doc-email">Email *</label>
-                  <input id="doc-email" {...FIELDS.uploadDocument.email} className={inputCls} placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-                </div>
-                <fieldset>
-                  <legend className={labelCls}>Which document are you uploading?</legend>
-                  <p className="mb-2.5 text-[13px] text-[var(--color-mist)]">Tick every document you are uploading — you can select one or more.</p>
-                  <div className="space-y-2">
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-sm font-bold uppercase tracking-wider text-[var(--color-mist)]">Documents</span>
+                    <span className="text-sm text-[var(--color-mist)]">PDF, JPG or PNG</span>
+                  </div>
+                  <div className="space-y-3">
                     {DOC_UPLOAD_OPTIONS.map((opt) => {
-                      const inputId = `doc-check-${opt.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
-                      const isChecked = selectedDocs.includes(opt.value);
+                      const fileInputId = `doc-file-${opt.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
+                      const filesForDoc = picked
+                        .map((p, i) => ({ ...p, index: i }))
+                        .filter((p) => p.documentType === opt.value);
                       return (
-                        <label
-                          key={opt.value}
-                          htmlFor={inputId}
-                          className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-2.5 text-[15px] font-semibold transition-colors ${isChecked ? "border-[var(--color-gold)] bg-[var(--color-gold)]/5 text-[var(--color-paper)]" : "border-[var(--color-line)] bg-white text-[var(--color-paper)] hover:border-[var(--color-gold)]/60"}`}
-                        >
+                        <div key={opt.value} className="rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
+                          <p className="text-base font-semibold text-[var(--color-paper)]">{opt.label}</p>
+                          {filesForDoc.length > 0 && (
+                            <ul className="mt-2.5 space-y-1.5" aria-label={`Files added for ${opt.label}`}>
+                              {filesForDoc.map((p) => (
+                                <li key={`${p.file.name}-${p.index}`} className="flex items-center justify-between gap-3">
+                                  <span className="min-w-0 break-words text-[0.9375rem] text-[var(--color-mist)]">
+                                    {p.file.name} · {fmtFileSize(p.file.size)}
+                                  </span>
+                                  <button type="button" onClick={() => setPicked((prev) => prev.filter((_, j) => j !== p.index))} aria-label={`Remove ${p.file.name}`} className="shrink-0 rounded px-2 py-1 text-[0.8125rem] font-bold uppercase tracking-wide text-[var(--color-gold)] hover:bg-[var(--color-gold)]/10">
+                                    Remove
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                           <input
-                            id={inputId}
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => toggleDoc(opt.value, e.target.checked)}
-                            className="h-5 w-5 shrink-0 accent-[#c8102e]"
+                            ref={(el) => { fileInputRefs.current[opt.value] = el; }}
+                            id={fileInputId}
+                            type="file"
+                            accept={DOC_UPLOAD_ACCEPT}
+                            multiple
+                            aria-label={`Choose file for ${opt.label}`}
+                            onChange={(e) => onPickFiles(e.target.files, opt.value)}
+                            className="sr-only"
                           />
-                          {opt.label}
-                        </label>
+                          <label htmlFor={fileInputId} className="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--color-gold)]/60 bg-[var(--color-gold)]/5 px-4 py-3.5 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)] hover:bg-[var(--color-gold)]/10">
+                            <IconUpload className="h-5 w-5" /> Choose File
+                          </label>
+                        </div>
                       );
                     })}
                   </div>
-                </fieldset>
-                <div>
-                  <span className={labelCls} id="doc-file-label">Document files (PDF, JPG or PNG, up to 10 MB each)</span>
-                  {selectedDocs.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-[var(--color-line)] px-4 py-3.5 text-center text-[14px] text-[var(--color-mist)]">
-                      Tick at least one document above, then choose its file here.
-                    </p>
-                  ) : (
-                    <div className="space-y-2.5" aria-labelledby="doc-file-label">
-                      {selectedDocs.map((docValue) => {
-                        const fileInputId = `doc-file-${docValue.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
-                        const countForDoc = picked.filter((p) => p.documentType === docValue).length;
-                        return (
-                          <div key={docValue} className="rounded-lg border border-[var(--color-line)] bg-white px-3.5 py-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[15px] font-semibold text-[var(--color-paper)]">{docUploadLabel(docValue)}</span>
-                              {countForDoc > 0 && (
-                                <span className="text-[13px] font-medium text-[var(--color-mist)]">{countForDoc} {countForDoc === 1 ? "file" : "files"} added</span>
-                              )}
-                            </div>
-                            <input
-                              ref={(el) => { fileInputRefs.current[docValue] = el; }}
-                              id={fileInputId}
-                              type="file"
-                              accept={DOC_UPLOAD_ACCEPT}
-                              multiple
-                              aria-label={`Choose file for ${docUploadLabel(docValue)}`}
-                              onChange={(e) => onPickFiles(e.target.files, docValue)}
-                              className="sr-only"
-                            />
-                            <label htmlFor={fileInputId} className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--color-gold)]/60 bg-[var(--color-gold)]/5 px-4 py-3 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)] hover:bg-[var(--color-gold)]/10">
-                              <IconUpload className="h-5 w-5" /> Choose File — {docUploadLabel(docValue)}
-                            </label>
-                          </div>
-                        );
-                      })}
-                      <p className="text-[13px] text-[var(--color-mist)]">Choose the matching file for each document you ticked. Each file is saved under the document it was added to.</p>
-                    </div>
-                  )}
                 </div>
-                {picked.length > 0 && (
-                  <ul className="space-y-2" aria-label="Files ready to upload">
-                    {picked.map((p, i) => (
-                      <li key={`${p.file.name}-${i}`} className="flex items-start justify-between gap-3 rounded-lg border border-[var(--color-line)] bg-white px-3.5 py-2.5">
-                        <span className="min-w-0">
-                          <span className="block break-words text-[15px] font-semibold text-[var(--color-paper)]">{p.file.name}</span>
-                          <span className="block text-[13px] text-[var(--color-mist)]">{docUploadLabel(p.documentType)} · {fmtFileSize(p.file.size)}</span>
-                        </span>
-                        <button type="button" onClick={() => setPicked((prev) => prev.filter((_, j) => j !== i))} aria-label={`Remove ${p.file.name}`} className="shrink-0 rounded px-2 py-1 text-[13px] font-bold uppercase tracking-wide text-[var(--color-gold)] hover:bg-[var(--color-gold)]/10">
-                          Remove
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
-              {error && <p className="mt-3 text-[15px] font-medium text-[#c8102e]" role="alert">{error}</p>}
-              <button type="submit" disabled={upload.isPending} className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-[var(--color-paper)] py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:brightness-125 disabled:opacity-60">
+              {error && <p className="mt-4 text-[0.9375rem] font-medium text-[#c8102e]" role="alert">{error}</p>}
+              <button type="submit" disabled={upload.isPending} className="mt-5 flex w-full items-center justify-center gap-2 rounded-md bg-[var(--color-paper)] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--color-night)] hover:brightness-125 disabled:opacity-60">
                 <IconUpload className="h-5 w-5" />
-                {upload.isPending ? `Uploading ${Math.min(progress + 1, picked.length)} of ${picked.length}…` : picked.length > 1 ? `Upload ${picked.length} Documents` : "Upload Document"}
+                {upload.isPending ? "Sending…" : picked.length > 1 ? `Upload ${picked.length} Documents` : "Upload Documents"}
               </button>
             </form>
           )}
@@ -2084,14 +2017,14 @@ function HowItWorks() {
                 <article key={s.n} className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6">
                   <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-gold)] font-condensed text-xl font-bold text-white">{s.n}</span>
                   <h3 className="mt-4 font-serif text-xl font-bold text-[var(--color-paper)]">{s.title}</h3>
-                  <p className="mt-2 text-[15px] leading-relaxed text-[var(--color-mist)]">{s.desc}</p>
+                  <p className="mt-2 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">{s.desc}</p>
                 </article>
               ))}
             </div>
           </div>
           <aside className="h-fit rounded-xl border border-[var(--color-gold)]/40 bg-[var(--color-panel)] p-7">
             <h3 className="font-condensed text-2xl font-bold uppercase tracking-wide text-[var(--color-paper)]">Setup Documents Checklist</h3>
-            <p className="mt-2 text-[15px] text-[var(--color-mist)]">Have these ready and we can start booking your first loads fast:</p>
+            <p className="mt-2 text-[0.9375rem] text-[var(--color-mist)]">Have these ready and we can start booking your first loads fast:</p>
             <ul className="mt-5 space-y-3">
               {DOCS.map((d) => (
                 <li key={d} className="flex items-start gap-3 text-[var(--color-paper)]/90">
@@ -2103,7 +2036,7 @@ function HowItWorks() {
             <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="mt-6 flex items-center justify-center gap-2 rounded-md bg-[#c8102e] py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:brightness-110">
               <IconWhatsApp className="h-5 w-5" /> Send on WhatsApp
             </a>
-            <p className="mt-3 text-center text-[13px] text-[var(--color-mist)]">Or email them to {EMAIL}</p>
+            <p className="mt-3 text-center text-[0.8125rem] text-[var(--color-mist)]">Or email them to {EMAIL}</p>
             <DocUploadForm />
           </aside>
         </div>
@@ -2144,11 +2077,11 @@ function VerifyCarrier() {
             enter an MC or USDOT number and see authority status before you book.
           </p>
         </div>
-        <div className="mt-9 rounded-2xl bg-[#0a1f3d] p-6 text-white shadow-xl sm:p-8">
+        <div className="mt-9 rounded-2xl border border-[var(--rx-inverse-border)] bg-[var(--rx-inverse-bg)] p-6 text-[var(--rx-inverse-ink)] shadow-xl sm:p-8">
           <div className="flex flex-col gap-3 sm:flex-row">
-            <div className="flex overflow-hidden rounded-md border border-white/25" role="group" aria-label="Lookup type">
+            <div className="flex overflow-hidden rounded-md border border-[var(--rx-inverse-border)]" role="group" aria-label="Lookup type">
               {(["MC", "USDOT"] as const).map((t) => (
-                <button key={t} type="button" onClick={() => setQueryType(t)} aria-pressed={queryType === t} className={`px-5 py-3 font-condensed text-lg font-bold uppercase tracking-wider ${queryType === t ? "bg-[var(--color-gold)] text-white" : "text-white/75 hover:text-white"}`}>
+                <button key={t} type="button" onClick={() => setQueryType(t)} aria-pressed={queryType === t} className={`px-5 py-3 font-condensed text-lg font-bold uppercase tracking-wider ${queryType === t ? "bg-[var(--color-gold)] text-white" : "bg-[var(--color-panel)] text-[var(--rx-inverse-muted)] hover:text-[var(--rx-inverse-ink)]"}`}>
                   {t}
                 </button>
               ))}
@@ -2162,57 +2095,57 @@ function VerifyCarrier() {
               value={number}
               onChange={(e) => setNumber(e.target.value.replace(/[^\d]/g, ""))}
               onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
-              className="min-h-[52px] flex-1 rounded-md border border-white/25 bg-white/10 px-4 text-lg font-semibold tracking-wider text-white placeholder:text-white/40 focus:border-[var(--color-gold)] focus:outline-none"
+              className="min-h-[3.25rem] flex-1 rounded-md border border-[var(--rx-inverse-border)] bg-[var(--rx-input-bg)] px-4 text-lg font-semibold tracking-wider text-[var(--rx-inverse-ink)] placeholder:text-[var(--rx-placeholder)] focus:border-[var(--color-gold)] focus:outline-none"
             />
             <button type="button" onClick={submit} disabled={lookup.isPending} className="flex items-center justify-center gap-2 rounded-md bg-[var(--color-gold)] px-7 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60">
               <IconSearch className="h-5 w-5" /> {lookup.isPending ? "Checking…" : "Check Carrier"}
             </button>
           </div>
-          {error && <p className="mt-3 text-[15px] font-medium text-red-400" role="alert">{error}</p>}
-          {lookup.isError && !error && <p className="mt-3 text-[15px] font-medium text-red-400" role="alert">The lookup didn't go through — check your connection and try again.</p>}
+          {error && <p className="mt-3 text-[0.9375rem] font-medium text-[var(--rx-danger-text)]" role="alert">{error}</p>}
+          {lookup.isError && !error && <p className="mt-3 text-[0.9375rem] font-medium text-[var(--rx-danger-text)]" role="alert">The lookup didn't go through — check your connection and try again.</p>}
           {r?.status === "not_found" && (
-            <div className="mt-5 rounded-lg border border-red-400/40 bg-red-400/10 p-5" role="status">
-              <p className="font-bold text-red-300">No carrier found for {queryType} {number.trim()}.</p>
-              <p className="mt-1 text-white/75">Double-check the number — a carrier that can't be found in FMCSA records should never be booked. <a href={r.saferUrl} target="_blank" rel="noreferrer" className="font-semibold text-white underline">Open the official SAFER record</a> to confirm.</p>
+            <div className="mt-5 rounded-lg border border-[var(--rx-danger-border)] bg-[var(--rx-danger-bg)] p-5" role="status">
+              <p className="font-bold text-[var(--rx-danger-text)]">No carrier found for {queryType} {number.trim()}.</p>
+              <p className="mt-1 text-[var(--rx-inverse-muted)]">Double-check the number — a carrier that can't be found in FMCSA records should never be booked. <a href={r.saferUrl} target="_blank" rel="noreferrer" className="font-semibold text-[var(--rx-inverse-ink)] underline">Open the official SAFER record</a> to confirm.</p>
             </div>
           )}
           {r?.status === "unavailable" && (
             <div className="mt-5 rounded-lg border border-[var(--color-gold)]/40 bg-[var(--color-gold)]/10 p-5" role="status">
-              <p className="font-bold text-white">FMCSA SAFER is not responding right now.</p>
-              <p className="mt-1 text-white/75">Try again in a moment, or <a href={r.saferUrl} target="_blank" rel="noreferrer" className="font-semibold text-white underline">run this exact lookup on the official SAFER site</a>.</p>
+              <p className="font-bold text-[var(--rx-inverse-ink)]">FMCSA SAFER is not responding right now.</p>
+              <p className="mt-1 text-[var(--rx-inverse-muted)]">Try again in a moment, or <a href={r.saferUrl} target="_blank" rel="noreferrer" className="font-semibold text-[var(--rx-inverse-ink)] underline">run this exact lookup on the official SAFER site</a>.</p>
             </div>
           )}
           {r?.status === "found" && r.carrier && (
-            <div className="mt-5 rounded-lg border border-white/15 bg-white/5 p-5" role="status">
+            <div className="mt-5 rounded-lg border border-[var(--rx-inverse-border)] bg-[var(--color-panel)] p-5" role="status">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="break-words font-serif text-2xl font-bold">{r.carrier.legalName}</p>
-                  {r.carrier.dbaName && <p className="break-words text-white/65">DBA: {r.carrier.dbaName}</p>}
-                  {r.carrier.physicalAddress && <p className="break-words text-white/65">{r.carrier.physicalAddress}</p>}
+                  {r.carrier.dbaName && <p className="break-words text-[var(--rx-inverse-muted)]">DBA: {r.carrier.dbaName}</p>}
+                  {r.carrier.physicalAddress && <p className="break-words text-[var(--rx-inverse-muted)]">{r.carrier.physicalAddress}</p>}
                 </div>
                 <div className="flex min-w-0 max-w-full flex-col items-end gap-1.5">
-                  <span className={`max-w-full break-words rounded-full px-3 py-1 text-right text-xs font-bold uppercase tracking-wider ${/ACTIVE/i.test(r.carrier.usdotStatus) ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
+                  <span className={`max-w-full break-words rounded-full px-3 py-1 text-right text-xs font-bold uppercase tracking-wider ${/ACTIVE/i.test(r.carrier.usdotStatus) ? "bg-[var(--rx-success-bg)] text-[var(--rx-success-text)]" : "bg-[var(--rx-danger-bg)] text-[var(--rx-danger-text)]"}`}>
                     USDOT: {r.carrier.usdotStatus || "—"}
                   </span>
-                  <span className={`max-w-full break-words rounded-full px-3 py-1 text-right text-xs font-bold uppercase tracking-wider ${/AUTHORIZED/i.test(r.carrier.authorityStatus) ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
+                  <span className={`max-w-full break-words rounded-full px-3 py-1 text-right text-xs font-bold uppercase tracking-wider ${/AUTHORIZED/i.test(r.carrier.authorityStatus) ? "bg-[var(--rx-success-bg)] text-[var(--rx-success-text)]" : "bg-[var(--rx-danger-bg)] text-[var(--rx-danger-text)]"}`}>
                     {r.carrier.authorityStatus ? `Authority: ${r.carrier.authorityStatus}` : "Authority: —"}
                   </span>
                 </div>
               </div>
-              <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-white/12 pt-4 text-[15px] sm:grid-cols-4">
-                <div><dt className="text-white/50">MC Number</dt><dd className="mt-0.5 font-bold">{r.carrier.mcNumber || "—"}</dd></div>
-                <div><dt className="text-white/50">Entity Type</dt><dd className="mt-0.5 font-bold">{r.carrier.entityType || "—"}</dd></div>
-                <div><dt className="text-white/50">Power Units</dt><dd className="mt-0.5 font-bold">{r.carrier.powerUnits || "—"}</dd></div>
-                <div><dt className="text-white/50">Drivers</dt><dd className="mt-0.5 font-bold">{r.carrier.drivers || "—"}</dd></div>
+              <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-[var(--rx-inverse-border)] pt-4 text-[0.9375rem] sm:grid-cols-4">
+                <div><dt className="text-[var(--rx-inverse-faint)]">MC Number</dt><dd className="mt-0.5 font-bold">{r.carrier.mcNumber || "—"}</dd></div>
+                <div><dt className="text-[var(--rx-inverse-faint)]">Entity Type</dt><dd className="mt-0.5 font-bold">{r.carrier.entityType || "—"}</dd></div>
+                <div><dt className="text-[var(--rx-inverse-faint)]">Power Units</dt><dd className="mt-0.5 font-bold">{r.carrier.powerUnits || "—"}</dd></div>
+                <div><dt className="text-[var(--rx-inverse-faint)]">Drivers</dt><dd className="mt-0.5 font-bold">{r.carrier.drivers || "—"}</dd></div>
               </dl>
-              <p className="mt-4 text-[13px] text-white/50">
+              <p className="mt-4 text-[0.8125rem] text-[var(--rx-inverse-faint)]">
                 Source: FMCSA SAFER Company Snapshot{r.carrier.mcs150Date ? ` · MCS-150 updated ${r.carrier.mcs150Date}` : ""}.{" "}
-                <a href={r.saferUrl} target="_blank" rel="noreferrer" className="font-semibold text-white underline">View the full official record</a>
+                <a href={r.saferUrl} target="_blank" rel="noreferrer" className="font-semibold text-[var(--rx-inverse-ink)] underline">View the full official record</a>
               </p>
             </div>
           )}
         </div>
-        <p className="mt-5 text-center text-[15px] text-[var(--color-inkdim)]">
+        <p className="mt-5 text-center text-[0.9375rem] text-[var(--color-inkdim)]">
           Booking freight for your own trucks? Read the vetting guides below — the same checks our dispatch team runs on every broker and carrier.
         </p>
       </div>
@@ -2237,9 +2170,8 @@ function Guides() {
     queryFn: async () => await api.listBlogPosts({ limit: 50 }),
   });
   const posts = postsQuery.data?.posts ?? [];
-  // Blog publishing is NOT here anymore: like the Owner Inbox, it lives
-  // only inside the hidden, passcode-gated owner area (#/owner-inbox), so
-  // no visitor ever sees an owner control on the public page.
+  // Blog publishing was removed with the Owner Inbox (2026-12-19):
+  // posts already published still show here, ahead of the built-in guides.
 
   return (
     <section id="guides" className="scroll-mt-28 bg-[var(--color-night)] py-12 sm:py-16 lg:py-24">
@@ -2251,18 +2183,15 @@ function Guides() {
               <AnimatedHeadingText segments={[{ text: "Carrier Vetting & FMCSA Guides" }]} />
             </h2>
           </div>
-          <p className="max-w-sm text-[var(--color-mist)]">
-            Plain-English guides from the RoadxSolutions dispatch desk — verify carriers, read FMCSA data, and keep fraud out of your freight.
-          </p>
         </div>
         <div className="mt-8 grid gap-4 sm:mt-10 sm:grid-cols-2 lg:grid-cols-3">
           {posts.map((p) => (
             <article key={`post-${p.id}`} className="flex flex-col rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 hover:border-[var(--color-gold)]/60">
               <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-gold)]">{p.category || "Blog"}</span>
+                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[0.6875rem] font-bold uppercase tracking-wider text-[var(--color-gold)]">{p.category || "Blog"}</span>
               </div>
               <h3 className="mt-4 font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{p.title}</h3>
-              <p className="mt-2.5 flex-1 text-[15px] leading-relaxed text-[var(--color-mist)]">{blogSummary(p.content)}</p>
+              <p className="mt-2.5 flex-1 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">{blogSummary(p.content)}</p>
               <button type="button" onClick={() => setOpenPost(p)} className="mt-5 inline-flex items-center gap-2 self-start py-1 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]" aria-label={`Read blog post: ${p.title}`}>
                 Read Post <IconArrow className="h-4 w-4" />
               </button>
@@ -2271,10 +2200,10 @@ function Guides() {
           {GUIDES.map((g) => (
             <article key={g.title} className="flex flex-col rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 hover:border-[var(--color-gold)]/60">
               <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-gold)]">{g.category}</span>
+                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[0.6875rem] font-bold uppercase tracking-wider text-[var(--color-gold)]">{g.category}</span>
               </div>
               <h3 className="mt-4 font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{g.title}</h3>
-              <p className="mt-2.5 flex-1 text-[15px] leading-relaxed text-[var(--color-mist)]">{g.summary}</p>
+              <p className="mt-2.5 flex-1 text-[0.9375rem] leading-relaxed text-[var(--color-mist)]">{g.summary}</p>
               <button type="button" onClick={() => setOpenGuide(g)} className="mt-5 inline-flex items-center gap-2 self-start py-1 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]" aria-label={`Read guide: ${g.title}`}>
                 Read Guide <IconArrow className="h-4 w-4" />
               </button>
@@ -2288,7 +2217,7 @@ function Guides() {
           <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl bg-[var(--color-panel)] p-6 sm:rounded-2xl sm:p-8">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
-                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-gold)]">{openGuide.category}</span>
+                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[0.6875rem] font-bold uppercase tracking-wider text-[var(--color-gold)]">{openGuide.category}</span>
               </div>
               <button type="button" onClick={() => setOpenGuide(null)} className="rounded-md border border-[var(--color-line)] px-3 py-1.5 text-[var(--color-paper)]" aria-label="Close guide">✕</button>
             </div>
@@ -2303,7 +2232,7 @@ function Guides() {
             </ul>
             <div className="mt-7 rounded-lg border border-[var(--color-gold)]/40 bg-[var(--color-gold)]/10 p-5">
               <p className="font-bold text-[var(--color-paper)]">Run this check the easy way</p>
-              <p className="mt-1 text-[15px] text-[var(--color-mist)]">Use the free carrier check above — it pulls the live FMCSA SAFER record for any MC or USDOT number.</p>
+              <p className="mt-1 text-[0.9375rem] text-[var(--color-mist)]">Use the free carrier check above — it pulls the live FMCSA SAFER record for any MC or USDOT number.</p>
               <button type="button" onClick={() => { setOpenGuide(null); scrollToId("verify"); }} className="mt-3 rounded-md bg-[var(--color-gold)] px-5 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-white">
                 Verify a Carrier — Free
               </button>
@@ -2316,7 +2245,7 @@ function Guides() {
           <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl bg-[var(--color-panel)] p-6 sm:rounded-2xl sm:p-8">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3">
-                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-gold)]">{openPost.category || "Blog"}</span>
+                <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[0.6875rem] font-bold uppercase tracking-wider text-[var(--color-gold)]">{openPost.category || "Blog"}</span>
               </div>
               <button type="button" onClick={() => setOpenPost(null)} className="rounded-md border border-[var(--color-line)] px-3 py-1.5 text-[var(--color-paper)]" aria-label="Close blog post">✕</button>
             </div>
@@ -2340,8 +2269,8 @@ function Guides() {
 // a grid of review cards — coloured initial avatar, reviewer name, truck
 // type + relative time, amber stars, plain review text — exactly the way
 // reviews read on Google Maps. Visitors can add their own review with
-// the Add a Review form; those are stored server-side (reviews table)
-// and appear at the top of the list right away.
+// the Add a Review form; it is emailed to the owner through Formspree
+// and appears here once approved.
 
 const AVATAR_COLORS = ["#7b1fa2", "#1976d2", "#388e3c", "#e64a19", "#5d4037", "#0097a7", "#c2185b", "#303f9f", "#00897b", "#6d4c41"];
 
@@ -2359,8 +2288,8 @@ function StarsRow({ rating, className }: { rating: number; className?: string })
   return (
     <span className={`flex gap-0.5 ${className ?? ""}`} role="img" aria-label={`Rated ${rating} out of 5 stars`}>
       {Array.from({ length: 5 }).map((_, s) => (
-        <span key={s} className={s < rating ? "text-[#fbbc04]" : "text-[#dadce0]"}>
-          <IconStar className="h-[18px] w-[18px]" />
+        <span key={s} className={s < rating ? "text-[#fbbc04]" : "text-[var(--color-line)]"}>
+          <IconStar className="h-[1.125rem] w-[1.125rem]" />
         </span>
       ))}
     </span>
@@ -2390,22 +2319,22 @@ type DisplayReview = { name: string; truck?: string; rating: number; time: strin
 
 function ReviewCard({ r }: { r: DisplayReview }) {
   return (
-    <article className="flex flex-col rounded-2xl border border-[#dadce0] bg-white p-5 text-left shadow-[0_1px_2px_rgba(60,64,67,0.12)]">
+    <article className="flex flex-col rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 text-left shadow-[0_1px_2px_rgba(60,64,67,0.12)]">
       <div className="flex items-center gap-3">
         <span
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[15px] font-medium text-white"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[0.9375rem] font-medium text-white"
           style={{ backgroundColor: avatarColor(r.name) }}
           aria-hidden="true"
         >
           {reviewerInitials(r.name)}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-[15px] font-medium leading-tight text-[#202124]">{r.name}</p>
-          <p className="mt-0.5 truncate text-[13px] leading-tight text-[#5f6368]">{[r.truck, r.time].filter(Boolean).join(" · ")}</p>
+          <p className="truncate text-[0.9375rem] font-medium leading-tight text-[var(--color-ink)]">{r.name}</p>
+          <p className="mt-0.5 truncate text-[0.8125rem] leading-tight text-[var(--color-mist)]">{[r.truck, r.time].filter(Boolean).join(" · ")}</p>
         </div>
       </div>
       <StarsRow rating={r.rating} className="mt-3" />
-      <p className="mt-2 text-[15px] leading-relaxed text-[#3c4043]">{r.text}</p>
+      <p className="mt-2 text-[0.9375rem] leading-relaxed text-[var(--color-inkdim)]">{r.text}</p>
     </article>
   );
 }
@@ -2413,11 +2342,25 @@ function ReviewCard({ r }: { r: DisplayReview }) {
 const REVIEW_TRUCK_TYPES = ["Dry Van", "Reefer", "Flatbed", "Step Deck", "Power Only", "Box Truck", "Hotshot", "Semi / Other"] as const;
 
 function Testimonials() {
-  const queryClient = useQueryClient();
-  const [showAll, setShowAll] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
+  // Review window (owner, 2026-12-19): only 2-3 reviews show at a
+  // time and the window auto-rotates with a smooth transition. There
+  // is deliberately NO dots/counter/progress/total anywhere, so a
+  // visitor cannot tell which review is showing, which comes next,
+  // or how many reviews there are in total — just a next arrow below.
+  const [start, setStart] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [pageSize, setPageSize] = useState(3);
+  const reducedMotion = usePrefersReducedMotion();
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const apply = () => setPageSize(mq.matches ? 3 : 2);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
   const guard = useBotGuard();
-  const [draft, setDraft] = useState<{ name: string; truckType: string; rating: number; text: string }>({ name: "", truckType: "Dry Van", rating: 5, text: "" });
+  const [draft, setDraft] = useState<{ name: string; rating: number; text: string }>({ name: "", rating: 5, text: "" });
   const [formError, setFormError] = useState("");
   const [justAdded, setJustAdded] = useState(false);
 
@@ -2437,28 +2380,43 @@ function Testimonials() {
 
   const total = all.length;
   const average = total > 0 ? all.reduce((sum, r) => sum + r.rating, 0) / total : 0;
-  const starCounts = [5, 4, 3, 2, 1].map((star) => ({ star, count: all.filter((r) => r.rating === star).length }));
-  const visible = showAll ? all : all.slice(0, 9);
+  const visible: DisplayReview[] =
+    total === 0
+      ? []
+      : Array.from({ length: Math.min(pageSize, total) }, (_, i) => all[(start + i) % total]!).filter(Boolean);
+  const showNext = () => {
+    if (total > pageSize) setStart((v) => (v + pageSize) % total);
+  };
+  // Auto-rotate to the next window; pauses while the visitor is
+  // reading (hover/focus), while the Add a Review form is open, and
+  // for reduced-motion visitors (the arrow still works for them).
+  useEffect(() => {
+    if (reducedMotion || paused || formOpen || total <= pageSize) return;
+    const id = window.setInterval(() => {
+      setStart((v) => (v + pageSize) % total);
+    }, 5500);
+    return () => window.clearInterval(id);
+  }, [reducedMotion, paused, formOpen, total, pageSize]);
 
   const addReview = useMutation({
     mutationFn: async () =>
-      await api.submitReview({
-        name: draft.name,
-        truckType: draft.truckType as (typeof REVIEW_TRUCK_TYPES)[number],
-        rating: draft.rating,
-        text: draft.text,
-        ...guard.fields,
-      }),
+      await submitToFormspree(
+        `New Review — ${draft.name} (${draft.rating} stars)`,
+        {
+          name: draft.name,
+          rating: `${draft.rating} / 5`,
+          review: draft.text,
+        },
+        guard.honeypot,
+      ),
     onSuccess: () => {
       setJustAdded(true);
       setFormError("");
-      setDraft({ name: "", truckType: "Dry Van", rating: 5, text: "" });
-      setShowAll(true);
-      void queryClient.invalidateQueries({ queryKey: ["visitorReviews"] });
+      setDraft({ name: "", rating: 5, text: "" });
     },
     onError: (e) => {
       setJustAdded(false);
-      setFormError(e instanceof Error ? e.message : "Your review could not be added — please try again.");
+      setFormError(e instanceof Error ? e.message : "Your review could not be sent — please try again.");
     },
   });
   const submitReviewForm = () => {
@@ -2470,7 +2428,7 @@ function Testimonials() {
   };
 
   return (
-    <section id="reviews" className="scroll-mt-28 bg-white py-12 sm:py-16 text-[var(--color-ink)] lg:py-24">
+    <section id="reviews" className="scroll-mt-28 bg-[var(--color-night)] py-12 sm:py-16 text-[var(--color-ink)] lg:py-24">
       <div className="mx-auto max-w-7xl px-4">
         <div className="mx-auto max-w-2xl text-center">
           <div className="flex justify-center"><Kicker dark={false}>Carrier Reviews</Kicker></div>
@@ -2478,61 +2436,40 @@ function Testimonials() {
           <p className="mt-4 text-lg text-[var(--color-inkdim)]">Real feedback from the owner-operators and small fleets who run with us every week.</p>
         </div>
 
-        {/* Google-style summary: big average, stars, rating bars, add-a-review */}
-        <div className="mx-auto mt-11 max-w-3xl rounded-2xl border border-[#dadce0] bg-white p-6 shadow-[0_1px_2px_rgba(60,64,67,0.12)] sm:p-8">
-          <div className="flex flex-col items-center gap-8 sm:flex-row sm:gap-12">
-            <div className="flex flex-col items-center text-center">
-              <p className="text-6xl font-medium leading-none text-[#202124]">{average.toFixed(1)}</p>
-              <StarsRow rating={Math.round(average)} className="mt-3" />
-              <p className="mt-2 text-sm text-[#5f6368]">{total} review{total === 1 ? "" : "s"}</p>
-            </div>
-            <div className="w-full flex-1 space-y-1.5" aria-hidden="true">
-              {starCounts.map(({ star, count }) => (
-                <div key={star} className="flex items-center gap-3">
-                  <span className="w-3 text-sm text-[#5f6368]">{star}</span>
-                  <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#e8eaed]">
-                    <div className="h-full rounded-full bg-[#fbbc04]" style={{ width: total > 0 ? `${(count / total) * 100}%` : "0%" }} />
-                  </div>
-                  <span className="w-6 text-right text-sm text-[#5f6368]">{count}</span>
-                </div>
-              ))}
-            </div>
+        {/* Summary: big average + stars + add-a-review. No review
+            total or per-star counts are shown anywhere (owner,
+            2026-12-19: visitors must not be able to tell how many
+            reviews there are). */}
+        <div className="mx-auto mt-11 max-w-3xl rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 shadow-[0_1px_2px_rgba(60,64,67,0.12)] sm:p-8">
+          <div className="flex flex-col items-center text-center">
+            <p className="text-6xl font-medium leading-none text-[var(--color-ink)]">{average.toFixed(1)}</p>
+            <StarsRow rating={Math.round(average)} className="mt-3" />
           </div>
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-3 border-t border-[#e8eaed] pt-6">
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3 border-t border-[var(--color-line)] pt-6">
             <button
               type="button"
               onClick={() => { setFormOpen((v) => !v); setJustAdded(false); }}
               aria-expanded={formOpen}
-              className="rounded-full bg-[#0a1f3d] px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[#123058]"
+              className="rounded-full bg-[var(--rx-navy-button-bg)] px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--rx-navy-button-hover)]"
             >
               {formOpen ? "Close the Form" : "Add a Review"}
             </button>
-            <p className="text-sm text-[#5f6368]">Run with us? Share your experience.</p>
+            <p className="text-sm text-[var(--color-mist)]">Run with us? Share your experience.</p>
           </div>
 
           {formOpen && (
             <form
-              className="mt-6 space-y-3.5 border-t border-[#e8eaed] pt-6 text-left"
+              className="mt-6 space-y-5 border-t border-[var(--color-line)] pt-6 text-left"
               onSubmit={(e) => { e.preventDefault(); submitReviewForm(); }}
               noValidate
             >
               {guard.honeypotInput}
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className={labelCls} htmlFor="review-name">Your Name *</label>
-                  <input id="review-name" {...FIELDS.submitReview.name} className={inputCls} placeholder="e.g. Mike Thompson" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
-                </div>
-                <div>
-                  <label className={labelCls} htmlFor="review-truck">Truck Type</label>
-                  <select id="review-truck" className={inputCls} value={draft.truckType} onChange={(e) => setDraft((d) => ({ ...d, truckType: e.target.value }))}>
-                    {REVIEW_TRUCK_TYPES.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className={labelCls} htmlFor="review-name">Name</label>
+                <input id="review-name" maxLength={80} required className={inputCls} value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} autoComplete="name" />
               </div>
               <div>
-                <span className={labelCls} id="review-rating-label">Your Rating *</span>
+                <span className={labelCls} id="review-rating-label">Rating</span>
                 <div className="mt-1 flex gap-1" role="radiogroup" aria-labelledby="review-rating-label">
                   {[1, 2, 3, 4, 5].map((n) => (
                     <button
@@ -2542,9 +2479,9 @@ function Testimonials() {
                       aria-checked={draft.rating === n}
                       aria-label={`${n} star${n === 1 ? "" : "s"}`}
                       onClick={() => setDraft((d) => ({ ...d, rating: n }))}
-                      className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-[#f1f3f4]"
+                      className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-[var(--color-panel2)]"
                     >
-                      <span className={n <= draft.rating ? "text-[#fbbc04]" : "text-[#dadce0]"}>
+                      <span className={n <= draft.rating ? "text-[#fbbc04]" : "text-[var(--color-line)]"}>
                         <IconStar className="h-7 w-7" />
                       </span>
                     </button>
@@ -2552,13 +2489,13 @@ function Testimonials() {
                 </div>
               </div>
               <div>
-                <label className={labelCls} htmlFor="review-text">Your Review *</label>
-                <textarea id="review-text" {...FIELDS.submitReview.text} className={`${inputCls} min-h-28`} placeholder="How has dispatch been for you? Loads, rates, communication…" value={draft.text} onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))} />
+                <label className={labelCls} htmlFor="review-text">Review</label>
+                <textarea id="review-text" maxLength={1000} required className={`${inputCls} min-h-32 resize-y`} value={draft.text} onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))} />
               </div>
-              {formError && <p className="text-[15px] font-semibold text-[#c8102e]" role="alert">{formError}</p>}
+              {formError && <p className="text-[0.9375rem] font-semibold text-[#c8102e]" role="alert">{formError}</p>}
               {justAdded && (
-                <p className="flex items-center gap-2 text-[15px] font-semibold text-[var(--color-paper)]" role="status">
-                  <IconCheck className="h-5 w-5 text-[var(--color-gold)]" /> Thank you — your review is waiting for the owner's approval and will appear here once approved.
+                <p className="flex items-center gap-2 text-[0.9375rem] font-semibold text-[var(--color-paper)]" role="status">
+                  <IconCheck className="h-5 w-5 text-[var(--color-gold)]" /> Thank you — your review has been sent and will appear here once approved.
                 </p>
               )}
               <button
@@ -2566,29 +2503,45 @@ function Testimonials() {
                 disabled={addReview.isPending}
                 className="rounded-full bg-[var(--color-gold)] px-7 py-3 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60"
               >
-                {addReview.isPending ? "Posting…" : "Post Review"}
+                {addReview.isPending ? "Sending…" : "Post Review"}
               </button>
             </form>
           )}
         </div>
 
-        <div className="mx-auto mt-8 grid max-w-6xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visible.map((r, i) => (
-            <ReviewCard key={`${r.name}-${i}`} r={r} />
-          ))}
-        </div>
-
-        {!showAll && all.length > 9 && (
-          <div className="mt-8 text-center">
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="rounded-full border border-[#dadce0] px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-[#0a1f3d] hover:border-[#0a1f3d]"
-            >
-              Show All {total} Reviews
-            </button>
+        {/* Rotating review window: 2 reviews on phones/tablets, 3 on
+            desktop, easing in on every change. No dots, numbers or
+            counter — only the next arrow underneath. */}
+        <div
+          role="region"
+          aria-label="Carrier reviews"
+          className="overflow-x-clip"
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          onFocus={() => setPaused(true)}
+          onBlur={() => setPaused(false)}
+        >
+          <div
+            key={`${start}-${pageSize}`}
+            className="rx-review-window mx-auto mt-8 grid min-h-[26rem] max-w-6xl content-start gap-4 sm:min-h-[15rem] sm:grid-cols-2 lg:min-h-[16rem] lg:grid-cols-3"
+          >
+            {visible.map((r, i) => (
+              <ReviewCard key={`${r.name}-${i}`} r={r} />
+            ))}
           </div>
-        )}
+          {total > pageSize && (
+            <div className="mt-6 text-center">
+              <button
+                type="button"
+                onClick={showNext}
+                aria-label="Show next reviews"
+                className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[var(--color-line)] bg-[var(--color-panel)] text-[var(--color-ink)] shadow-sm hover:border-[#c8102e] hover:text-[#c8102e]"
+              >
+                <IconArrow className="h-5 w-5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
@@ -2623,56 +2576,55 @@ function Faq() {
 
 /* -------------------------------- quote form ------------------------------- */
 
-const inputCls = "w-full rounded-lg border border-[#dbe1ea] bg-white px-4 py-3 text-[#0a1f3d] shadow-sm placeholder:text-[#8a97a8] focus:border-[#c8102e] focus:outline-none focus:ring-2 focus:ring-[#c8102e]/20";
-const labelCls = "mb-1.5 block text-[13px] font-bold uppercase tracking-wider text-[#4c5a70]";
+const inputCls = "min-h-[3.25rem] w-full rounded-lg border border-[var(--color-line)] bg-[var(--rx-input-bg)] px-4 py-3.5 text-base text-[var(--color-ink)] shadow-sm placeholder:text-[var(--rx-placeholder)] focus:border-[#c8102e] focus:outline-none focus:ring-2 focus:ring-[#c8102e]/20";
+const labelCls = "mb-2 block text-sm font-bold uppercase tracking-wider text-[var(--color-mist)]";
 
 function QuoteForm({ truckType, setTruckType }: { truckType: string; setTruckType: (v: string) => void }) {
-  const [form, setForm] = useState({ name: "", company: "", phone: "", email: "", mcNumber: "", truckCount: "1", currentLocation: "", preferredLanes: "", message: "" });
+  const [form, setForm] = useState({ name: "", phone: "", email: "", message: "" });
   const [error, setError] = useState("");
   const guard = useBotGuard();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const submitQuote = useMutation({
     mutationFn: async () =>
-      await api.submitQuote({
-        name: form.name,
-        company: form.company,
-        phone: form.phone,
-        email: form.email,
-        mcNumber: form.mcNumber,
-        truckType: truckType as "Dry Van",
-        truckCount: Math.max(1, Number(form.truckCount) || 1),
-        currentLocation: form.currentLocation,
-        preferredLanes: form.preferredLanes,
-        message: form.message,
-        ...guard.fields,
-      }),
+      await submitToFormspree(
+        `Get a Quote — ${form.name}`,
+        {
+          name: form.name,
+          phone: form.phone,
+          email: form.email,
+          truck_type: truckType,
+          message: form.message,
+        },
+        guard.honeypot,
+      ),
     onError: (e) => setError(e instanceof Error ? e.message : "Something went wrong — please try again or reach us on WhatsApp."),
   });
   const submit = () => {
     setError("");
     if (!form.name.trim()) { setError("Please enter your name."); return; }
+    if (!form.phone.trim()) { setError("Please enter your phone number."); return; }
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) { setError("Please enter a valid email address."); return; }
     submitQuote.mutate();
   };
   return (
     <section id="quote" className="relative scroll-mt-28 overflow-hidden py-12 sm:py-16 lg:py-24">
       <img src={heroImg} alt="" className="absolute inset-0 h-full w-full object-cover" />
-      <div className="absolute inset-0 bg-[#0a1f3d]/95" />
-      <GiantWord word="Quote" className="right-0 top-0 text-[24vw] text-white/[0.05] lg:text-[15rem]" />
+      <div className="absolute inset-0 bg-[var(--rx-quote-overlay)]" />
+      <GiantWord word="Quote" className="right-0 top-0 text-[24vw] text-[var(--color-paper)]/[0.05] lg:text-[15rem]" />
       <div className="relative mx-auto max-w-7xl px-4">
         <div className="grid gap-10 lg:grid-cols-[1fr_1.3fr]">
           <div>
             <Kicker onDark>Get a Quote</Kicker>
-            <h2 className="mt-4 font-serif text-3xl font-bold leading-tight text-white sm:text-5xl">
+            <h2 className="mt-4 font-serif text-3xl font-bold leading-tight text-[var(--rx-inverse-ink)] sm:text-5xl">
               <AnimatedHeadingText segments={[{ text: "Get Started Today — " }, { text: "$0 Upfront", className: "text-[#c8102e]" }]} />
             </h2>
-            <p className="mt-4 text-lg leading-relaxed text-white/75">
+            <p className="mt-4 text-lg leading-relaxed text-[var(--rx-inverse-muted)]">
               Tell us about your truck and we'll come back with your exact dispatch rate and a first load plan.
               No contract, no pressure — judge us on our work.
             </p>
             <ul className="mt-7 space-y-3.5">
               {["Reply within one business day — usually much faster", "Your exact % rate confirmed before you start", "First payment only after your first week of running", "No long-term contract — cancel anytime"].map((p) => (
-                <li key={p} className="flex items-start gap-3 text-white/90">
+                <li key={p} className="flex items-start gap-3 text-[var(--rx-inverse-muted)]">
                   <IconCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#c8102e]" /> {p}
                 </li>
               ))}
@@ -2681,28 +2633,27 @@ function QuoteForm({ truckType, setTruckType }: { truckType: string; setTruckTyp
               <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md bg-[#c8102e] px-5 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:brightness-110">
                 <IconWhatsApp className="h-5 w-5" /> WhatsApp Us
               </a>
-              <a href={`mailto:${EMAIL}`} className="flex items-center gap-2 rounded-md border border-white/30 px-5 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:border-[#c8102e] hover:text-white">
+              <a href={`mailto:${EMAIL}`} className="flex items-center gap-2 rounded-md border border-[var(--rx-inverse-border)] bg-[var(--color-panel)] px-5 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)] hover:border-[#c8102e] hover:text-[var(--rx-inverse-ink)]">
                 <IconMail className="h-5 w-5" /> Email Us
               </a>
             </div>
             {/* $120 Flat Fee sale offer (moved here from the hero at the
                 owner's request, 2026-11-27 — it sits with the pricing /
                 get-started pitch, right next to the quote form). */}
-            <div className="mt-9 border-t border-white/15 pt-7">
-              <p className="font-condensed text-lg font-bold uppercase tracking-[0.22em] text-[#ffb3c0] sm:text-xl">
-                Sale — Just $120 · <span className="text-white">50% Off</span>
+            <div className="mt-9 border-t border-[var(--rx-inverse-border)] pt-7">
+              <p className="font-condensed text-lg font-bold uppercase tracking-[0.22em] text-[var(--rx-sale-ink)] sm:text-xl">
+                Sale — Just $120 · <span className="text-[var(--rx-inverse-ink)]">50% Off</span>
               </p>
               <FlatFeeClaim />
             </div>
           </div>
-          <div className="rounded-2xl border border-[#dbe1ea] bg-white p-6 shadow-2xl shadow-black/40 sm:p-8">
+          <div className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 shadow-2xl shadow-black/40 sm:p-8">
             {submitQuote.isSuccess ? (
               <div className="flex h-full flex-col items-center justify-center py-10 text-center" role="status">
                 <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[var(--color-gold)]/15 text-[var(--color-gold)]"><IconCheck className="h-8 w-8" /></span>
                 <h3 className="mt-5 font-serif text-3xl font-bold text-[var(--color-paper)]">Request Received!</h3>
                 <p className="mt-3 max-w-md leading-relaxed text-[var(--color-mist)]">
-                  Your reference number is <strong className="text-[var(--color-gold)]">RX-{submitQuote.data.id}</strong>.
-                  Our dispatch team will reach out shortly with your rate and first load plan. Need us faster? Message us on WhatsApp any time — we're 24/7.
+                  Your request has been sent to our dispatch team, and we will reach out shortly with your rate and first load plan. Need us faster? Message us on WhatsApp any time — we're 24/7.
                 </p>
                 <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="mt-6 flex items-center gap-2 rounded-md bg-[#c8102e] px-5 py-3 font-condensed text-lg font-bold uppercase tracking-wider text-white">
                   <IconWhatsApp className="h-5 w-5" /> Continue on WhatsApp
@@ -2711,57 +2662,36 @@ function QuoteForm({ truckType, setTruckType }: { truckType: string; setTruckTyp
             ) : (
               <form onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
                 {guard.honeypotInput}
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-5 sm:grid-cols-2">
                   <div>
-                    <label className={labelCls} htmlFor="q-name">Your Name *</label>
-                    <input id="q-name" {...FIELDS.submitQuote.name} className={inputCls} placeholder="Full name" value={form.name} onChange={set("name")} autoComplete="name" />
-                  </div>
-                  <div>
-                    <label className={labelCls} htmlFor="q-company">Company Name</label>
-                    <input id="q-company" {...FIELDS.submitQuote.company} className={inputCls} placeholder="e.g. ABC Trucking LLC" value={form.company} onChange={set("company")} autoComplete="organization" />
+                    <label className={labelCls} htmlFor="q-name">Name</label>
+                    <input id="q-name" maxLength={120} required className={inputCls} value={form.name} onChange={set("name")} autoComplete="name" />
                   </div>
                   <div>
                     <label className={labelCls} htmlFor="q-phone">Phone</label>
-                    <input id="q-phone" {...FIELDS.submitQuote.phone} className={inputCls} placeholder="(555) 000-0000" value={form.phone} onChange={set("phone")} autoComplete="tel" />
+                    <input id="q-phone" maxLength={40} required type="tel" className={inputCls} value={form.phone} onChange={set("phone")} autoComplete="tel" />
                   </div>
                   <div>
-                    <label className={labelCls} htmlFor="q-email">Email *</label>
-                    <input id="q-email" {...FIELDS.submitQuote.email} className={inputCls} placeholder="you@company.com" value={form.email} onChange={set("email")} autoComplete="email" />
+                    <label className={labelCls} htmlFor="q-email">Email</label>
+                    <input id="q-email" maxLength={160} required type="email" className={inputCls} value={form.email} onChange={set("email")} autoComplete="email" />
                   </div>
                   <div>
-                    <label className={labelCls} htmlFor="q-mc">MC Number</label>
-                    <input id="q-mc" {...FIELDS.submitQuote.mcNumber} className={inputCls} placeholder="MC-" value={form.mcNumber} onChange={set("mcNumber")} />
-                  </div>
-                  <div>
-                    <label className={labelCls} htmlFor="q-type">Truck Type *</label>
-                    <select id="q-type" className={`${inputCls} appearance-none [&>option]:text-black`} value={truckType} onChange={(e) => setTruckType(e.target.value)} aria-label="Truck type">
+                    <label className={labelCls} htmlFor="q-type">Truck Type</label>
+                    <select id="q-type" className={`${inputCls} appearance-none [&>option]:bg-[var(--rx-input-bg)] [&>option]:text-[var(--color-ink)]`} value={truckType} onChange={(e) => setTruckType(e.target.value)} aria-label="Truck type">
                       {["Dry Van", "Reefer", "Flatbed", "Step Deck", "Power Only", "Box Truck", "Hotshot", "Semi / Other"].map((t) => (
                         <option key={t} value={t}>{t}</option>
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className={labelCls} htmlFor="q-count">Number of Trucks</label>
-                    <input id="q-count" {...FIELDS.submitQuote.truckCount} className={inputCls} value={form.truckCount} onChange={set("truckCount")} inputMode="numeric" />
-                  </div>
-                  <div>
-                    <label className={labelCls} htmlFor="q-loc">Current Location</label>
-                    <input id="q-loc" {...FIELDS.submitQuote.currentLocation} className={inputCls} placeholder="City, State" value={form.currentLocation} onChange={set("currentLocation")} />
-                  </div>
                   <div className="sm:col-span-2">
-                    <label className={labelCls} htmlFor="q-lanes">Preferred Lanes / Regions</label>
-                    <input id="q-lanes" {...FIELDS.submitQuote.preferredLanes} className={inputCls} placeholder="e.g. Midwest, Southeast, TX triangle, nationwide" value={form.preferredLanes} onChange={set("preferredLanes")} />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className={labelCls} htmlFor="q-msg">Anything We Should Know?</label>
-                    <textarea id="q-msg" {...FIELDS.submitQuote.message} className={`${inputCls} min-h-24 resize-y`} placeholder="Home time, trailer size, factoring company, current dispatcher problems…" value={form.message} onChange={set("message")} />
+                    <label className={labelCls} htmlFor="q-msg">Message</label>
+                    <textarea id="q-msg" maxLength={1000} className={`${inputCls} min-h-32 resize-y`} value={form.message} onChange={set("message")} />
                   </div>
                 </div>
-                {error && <p className="mt-4 text-[15px] font-medium text-red-600" role="alert">{error}</p>}
+                {error && <p className="mt-4 text-[0.9375rem] font-medium text-[var(--rx-danger-text)]" role="alert">{error}</p>}
                 <button type="submit" disabled={submitQuote.isPending} className="mt-6 w-full rounded-md bg-[var(--color-gold)] py-4 font-condensed text-xl font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60">
                   {submitQuote.isPending ? "Sending…" : "Request My Free Quote"}
                 </button>
-                <p className="mt-3 text-center text-[13px] text-[#8a97a8]">No spam, no obligation. Your details go only to the RoadxSolutions dispatch team.</p>
               </form>
             )}
           </div>
@@ -2774,12 +2704,17 @@ function QuoteForm({ truckType, setTruckType }: { truckType: string; setTruckTyp
 /* --------------------------------- contact --------------------------------- */
 
 function Contact() {
-  const [form, setForm] = useState({ name: "", email: "", phone: "", subject: "", message: "" });
+  const [form, setForm] = useState({ name: "", email: "", message: "" });
   const [error, setError] = useState("");
   const guard = useBotGuard();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
   const send = useMutation({
-    mutationFn: async () => await api.submitContact({ name: form.name, email: form.email, phone: form.phone, subject: form.subject, message: form.message, ...guard.fields }),
+    mutationFn: async () =>
+      await submitToFormspree(
+        `Contact — ${form.name}`,
+        { name: form.name, email: form.email, message: form.message },
+        guard.honeypot,
+      ),
     onError: (e) => setError(e instanceof Error ? e.message : "Something went wrong — please try again."),
   });
   const submit = () => {
@@ -2800,19 +2735,19 @@ function Contact() {
             <div className={card}>
               <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-gold)]/12 text-[var(--color-gold)]"><IconMail className="h-5 w-5" /></span>
               <h3 className="mt-4 font-bold text-[var(--color-paper)]">Email Us</h3>
-              <a href={`mailto:${EMAIL}`} className="mt-1 block break-all text-[15px] text-[var(--color-mist)] hover:text-[var(--color-gold)]">{EMAIL}</a>
+              <a href={`mailto:${EMAIL}`} className="mt-1 block break-all text-[0.9375rem] text-[var(--color-mist)] hover:text-[var(--color-gold)]">{EMAIL}</a>
             </div>
             <div className={card}>
               <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-gold)]/12 text-[var(--color-gold)]"><IconWhatsApp className="h-5 w-5" /></span>
               <h3 className="mt-4 font-bold text-[var(--color-paper)]">WhatsApp &amp; Call</h3>
-              <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="mt-1 block text-[15px] text-[var(--color-mist)] hover:text-[var(--color-gold)]">{WHATSAPP_DISPLAY}</a>
-              <a href={TEL_LINK} className="text-[15px] text-[var(--color-mist)] hover:text-[var(--color-gold)]">Tap to call</a>
+              <a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="mt-1 block text-[0.9375rem] text-[var(--color-mist)] hover:text-[var(--color-gold)]">WhatsApp {WHATSAPP_DISPLAY}</a>
+              <a href={TEL_LINK} className="block text-[0.9375rem] text-[var(--color-mist)] hover:text-[var(--color-gold)]">Call {CALL_DISPLAY}</a>
             </div>
             <div className={`${card} sm:col-span-2`}>
               <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-gold)]/12 text-[var(--color-gold)]"><IconClock className="h-5 w-5" /></span>
               <h3 className="mt-4 font-bold text-[var(--color-paper)]">Working Hours</h3>
-              <p className="mt-1 text-[13px] text-[var(--color-mist)]">Central Time (CT) · Katy, TX</p>
-              <dl className="mt-2 space-y-1.5 text-[15px] text-[var(--color-mist)]">
+              <p className="mt-1 text-[0.8125rem] text-[var(--color-mist)]">Central Time (CT) · Katy, TX</p>
+              <dl className="mt-2 space-y-1.5 text-[0.9375rem] text-[var(--color-mist)]">
                 <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5"><dt>Monday – Friday</dt><dd className="font-semibold text-[var(--color-paper)]/85">8:00 AM – 5:00 PM CT</dd></div>
                 <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5"><dt>Saturday – Sunday</dt><dd className="font-semibold text-[var(--color-paper)]/85">8:00 AM – 12:00 PM CT</dd></div>
                 <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 border-t border-[var(--color-line)] pt-2"><dt>After-hours dispatch</dt><dd className="font-bold text-[var(--color-gold)]">24/7 — every day</dd></div>
@@ -2821,10 +2756,10 @@ function Contact() {
             <div className={`${card} sm:col-span-2`}>
               <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-[var(--color-gold)]/12 text-[var(--color-gold)]"><IconPin className="h-5 w-5" /></span>
               <h3 className="mt-4 font-bold text-[var(--color-paper)]">Our Office</h3>
-              <address className="mt-1 text-[15px] not-italic leading-relaxed text-[var(--color-mist)]">
+              <address className="mt-1 text-[0.9375rem] not-italic leading-relaxed text-[var(--color-mist)]">
                 {ADDRESS_LINE1}<br />{ADDRESS_LINE2}
               </address>
-              <a href={MAPS_LINK} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[15px] font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">Get directions</a>
+              <a href={MAPS_LINK} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[0.9375rem] font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">Get directions</a>
             </div>
           </div>
           <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6 sm:p-8">
@@ -2837,29 +2772,21 @@ function Contact() {
             ) : (
               <form onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
                 {guard.honeypotInput}
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-5 sm:grid-cols-2">
                   <div>
-                    <label className={labelCls} htmlFor="c-name">Your Name *</label>
-                    <input id="c-name" {...FIELDS.submitContact.name} className={inputCls} value={form.name} onChange={set("name")} autoComplete="name" />
+                    <label className={labelCls} htmlFor="c-name">Name</label>
+                    <input id="c-name" maxLength={120} required className={inputCls} value={form.name} onChange={set("name")} autoComplete="name" />
                   </div>
                   <div>
-                    <label className={labelCls} htmlFor="c-email">Email *</label>
-                    <input id="c-email" {...FIELDS.submitContact.email} className={inputCls} value={form.email} onChange={set("email")} autoComplete="email" />
-                  </div>
-                  <div>
-                    <label className={labelCls} htmlFor="c-phone">Phone</label>
-                    <input id="c-phone" {...FIELDS.submitContact.phone} className={inputCls} value={form.phone} onChange={set("phone")} autoComplete="tel" />
-                  </div>
-                  <div>
-                    <label className={labelCls} htmlFor="c-subject">Subject</label>
-                    <input id="c-subject" {...FIELDS.submitContact.subject} className={inputCls} value={form.subject} onChange={set("subject")} />
+                    <label className={labelCls} htmlFor="c-email">Email</label>
+                    <input id="c-email" maxLength={160} required type="email" className={inputCls} value={form.email} onChange={set("email")} autoComplete="email" />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className={labelCls} htmlFor="c-msg">Message *</label>
-                    <textarea id="c-msg" {...FIELDS.submitContact.message} className={`${inputCls} min-h-28 resize-y`} value={form.message} onChange={set("message")} />
+                    <label className={labelCls} htmlFor="c-msg">Message</label>
+                    <textarea id="c-msg" maxLength={2000} required className={`${inputCls} min-h-36 resize-y`} value={form.message} onChange={set("message")} />
                   </div>
                 </div>
-                {error && <p className="mt-4 text-[15px] font-medium text-red-600" role="alert">{error}</p>}
+                {error && <p className="mt-4 text-[0.9375rem] font-medium text-[var(--rx-danger-text)]" role="alert">{error}</p>}
                 <button type="submit" disabled={send.isPending} className="mt-5 w-full rounded-md bg-[var(--color-gold)] py-3.5 font-condensed text-lg font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60">
                   {send.isPending ? "Sending…" : "Send Message"}
                 </button>
@@ -2872,663 +2799,57 @@ function Contact() {
   );
 }
 
-/* -------------------------------- owner inbox ------------------------------ */
-
-type InboxQuote = ApiResponse<typeof api, "listQuoteRequests">["requests"][number];
-type InboxMessage = ApiResponse<typeof api, "listContactMessages">["messages"][number];
-type InboxDocument = ApiResponse<typeof api, "listDocumentUploads">["documents"][number];
-
-// Inbox timestamps are creation instants; the site shows its times in
-// Katy, TX time (US Central), so the inbox does the same.
-function fmtInboxDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return `${new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  }).format(d)} CT`;
-}
-
-function InboxField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[11px] font-bold uppercase tracking-wider text-[#4c5a70]">{label}</dt>
-      <dd className="mt-0.5 break-words text-[15px] text-[var(--color-paper)]">{children}</dd>
-    </div>
-  );
-}
-
-function QuoteCard({ q }: { q: InboxQuote }) {
-  return (
-    <article className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{q.name}</h3>
-          {q.company && <p className="text-[15px] text-[var(--color-mist)]">{q.company}</p>}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-gold)]">{q.status}</span>
-          <span className="text-[13px] text-[var(--color-mist)]">{fmtInboxDate(q.createdAt)}</span>
-        </div>
-      </div>
-      <dl className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        {q.phone && (
-          <InboxField label="Phone">
-            <a href={`tel:${q.phone.replace(/[^+\d]/g, "")}`} className="font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{q.phone}</a>
-          </InboxField>
-        )}
-        <InboxField label="Email">
-          <a href={`mailto:${q.email}`} className="break-all font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{q.email}</a>
-        </InboxField>
-        {q.mcNumber && <InboxField label="MC Number">{q.mcNumber}</InboxField>}
-        <InboxField label="Truck">{q.truckType} · {q.truckCount} {q.truckCount === 1 ? "truck" : "trucks"}</InboxField>
-        {q.currentLocation && <InboxField label="Current Location">{q.currentLocation}</InboxField>}
-        {q.preferredLanes && <InboxField label="Preferred Lanes">{q.preferredLanes}</InboxField>}
-      </dl>
-      {q.message && (
-        <p className="mt-4 whitespace-pre-wrap rounded-lg bg-[var(--color-panel2)] p-4 text-[15px] leading-relaxed text-[var(--color-paper)]/85">{q.message}</p>
-      )}
-    </article>
-  );
-}
-
-function MessageCard({ m }: { m: InboxMessage }) {
-  return (
-    <article className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{m.subject || "Message from the website"}</h3>
-          <p className="text-[15px] text-[var(--color-mist)]">From {m.name}</p>
-        </div>
-        <span className="shrink-0 text-[13px] text-[var(--color-mist)]">{fmtInboxDate(m.createdAt)}</span>
-      </div>
-      <dl className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
-        <InboxField label="Email">
-          <a href={`mailto:${m.email}`} className="break-all font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{m.email}</a>
-        </InboxField>
-        {m.phone && (
-          <InboxField label="Phone">
-            <a href={`tel:${m.phone.replace(/[^+\d]/g, "")}`} className="font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{m.phone}</a>
-          </InboxField>
-        )}
-      </dl>
-      <p className="mt-4 whitespace-pre-wrap rounded-lg bg-[var(--color-panel2)] p-4 text-[15px] leading-relaxed text-[var(--color-paper)]/85">{m.message}</p>
-    </article>
-  );
-}
-
-function DocumentCard({ d }: { d: InboxDocument }) {
-  return (
-    <article className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <span className="rounded-full bg-[var(--color-gold)]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-gold)]">{d.documentType}</span>
-          <h3 className="mt-3 break-all font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{d.fileName}</h3>
-          <p className="text-[15px] text-[var(--color-mist)]">Uploaded by {d.name} · {fmtFileSize(d.fileSize)}</p>
-        </div>
-        <span className="shrink-0 text-[13px] text-[var(--color-mist)]">{fmtInboxDate(d.createdAt)}</span>
-      </div>
-      <dl className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
-        <InboxField label="Email">
-          <a href={`mailto:${d.email}`} className="break-all font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{d.email}</a>
-        </InboxField>
-        {d.phone && (
-          <InboxField label="Phone">
-            <a href={`tel:${d.phone.replace(/[^+\d]/g, "")}`} className="font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{d.phone}</a>
-          </InboxField>
-        )}
-      </dl>
-      <a
-        href={d.downloadUrl}
-        target="_blank"
-        rel="noreferrer"
-        className="mt-5 inline-flex items-center gap-2 rounded-md bg-[var(--color-gold)] px-5 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)]"
-        aria-label={`Download ${d.fileName}`}
-      >
-        <IconUpload className="h-4 w-4 rotate-180" /> Download File
-      </a>
-    </article>
-  );
-}
-
-type InboxTab = "quotes" | "messages" | "documents" | "blog" | "flatfee" | "drivers" | "reviews";
-
-type InboxFlatFeeLead = ApiResponse<typeof api, "listFlatFeeLeads">["leads"][number];
-
-function FlatFeeLeadCard({ lead }: { lead: InboxFlatFeeLead }) {
-  return (
-    <article className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{lead.name}</h3>
-          <p className="text-[15px] text-[var(--color-mist)]">$120 Flat Fee claim</p>
-        </div>
-        <span className="shrink-0 text-[13px] text-[var(--color-mist)]">{fmtInboxDate(lead.createdAt)}</span>
-      </div>
-      <dl className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        <InboxField label="Phone">
-          <a href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`} className="font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{lead.phone}</a>
-        </InboxField>
-        <InboxField label="Email">
-          <a href={`mailto:${lead.email}`} className="break-all font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{lead.email}</a>
-        </InboxField>
-        <InboxField label="Truck Type">{lead.truckType}</InboxField>
-        {lead.mcNumber && <InboxField label="MC Number">{lead.mcNumber}</InboxField>}
-      </dl>
-    </article>
-  );
-}
-
-type InboxDriverApplication = ApiResponse<typeof api, "listDriverApplications">["applications"][number];
-
-function DriverApplicationCard({ app }: { app: InboxDriverApplication }) {
-  return (
-    <article className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{app.name}</h3>
-          <p className="text-[15px] text-[var(--color-mist)]">Driving Jobs — $200 application</p>
-        </div>
-        <span className="shrink-0 text-[13px] text-[var(--color-mist)]">{fmtInboxDate(app.createdAt)}</span>
-      </div>
-      <dl className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-        <InboxField label="Phone">
-          <a href={`tel:${app.phone.replace(/[^+\d]/g, "")}`} className="font-semibold text-[var(--color-gold)] hover:text-[var(--color-goldsoft)]">{app.phone}</a>
-        </InboxField>
-        <InboxField label="License">{app.licenseType}</InboxField>
-        <InboxField label="State">{app.state}</InboxField>
-      </dl>
-    </article>
-  );
-}
-
-type InboxPendingReview = ApiResponse<typeof api, "listPendingReviews">["reviews"][number];
-
-function PendingReviewCard({ r, onApprove, onDelete, busy }: { r: InboxPendingReview; onApprove: () => void; onDelete: () => void; busy: boolean }) {
-  return (
-    <article className="rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="font-serif text-xl font-bold leading-snug text-[var(--color-paper)]">{r.name}</h3>
-          <p className="text-[15px] text-[var(--color-mist)]">{r.truckType} · {r.rating} / 5 stars</p>
-        </div>
-        <span className="shrink-0 text-[13px] text-[var(--color-mist)]">{fmtInboxDate(r.createdAt)}</span>
-      </div>
-      <p className="mt-3 leading-relaxed text-[var(--color-paper)]">{r.text}</p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={onApprove}
-          disabled={busy}
-          className="rounded-md bg-[var(--color-gold)] px-5 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60"
-        >
-          Approve — Publish
-        </button>
-        <button
-          type="button"
-          onClick={onDelete}
-          disabled={busy}
-          className="rounded-md border border-[#c8102e] px-5 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-[#c8102e] hover:bg-[#c8102e] hover:text-white disabled:opacity-60"
-        >
-          Delete
-        </button>
-      </div>
-    </article>
-  );
-}
-
-function OwnerInbox({ onBack }: { onBack: () => void }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(true);
-  const [passcode, setPasscode] = useState("");
-  const [unlocked, setUnlocked] = useState(false);
-  const [unlockError, setUnlockError] = useState("");
-  const [tab, setTab] = useState<InboxTab>("quotes");
-
-  // One passcode check unlocks the inbox: the quote-requests call doubles
-  // as the check (a wrong passcode is rejected by the server before any
-  // data comes back), and its result seeds the quotes tab.
-  const unlock = useMutation({
-    mutationFn: async () => await api.listQuoteRequests({ limit: 50, passcode }),
-    onSuccess: (data) => {
-      // Query keys never carry the passcode (security fix, 2026-12-10):
-      // the credential must not sit in the React Query cache.
-      queryClient.setQueryData(["inboxQuotes"], data);
-      setUnlockError("");
-      setUnlocked(true);
-    },
-    onError: (e) => {
-      setUnlockError(e instanceof Error ? e.message : "That passcode could not be checked — please try again.");
-    },
-  });
-
-  const quotesQuery = useQuery({
-    queryKey: ["inboxQuotes"],
-    queryFn: async () => await api.listQuoteRequests({ limit: 50, passcode }),
-    enabled: unlocked,
-    retry: false,
-  });
-  const messagesQuery = useQuery({
-    queryKey: ["inboxMessages"],
-    queryFn: async () => await api.listContactMessages({ limit: 50, passcode }),
-    enabled: unlocked,
-    retry: false,
-  });
-  const documentsQuery = useQuery({
-    queryKey: ["inboxDocuments"],
-    queryFn: async () => await api.listDocumentUploads({ limit: 50, passcode }),
-    enabled: unlocked,
-    retry: false,
-  });
-  // Published blog posts (public list) — shown in the Blog tab so the
-  // owner can see what is live and publish new posts from here.
-  const blogQuery = useQuery({
-    queryKey: ["blogPosts"],
-    queryFn: async () => await api.listBlogPosts({ limit: 50 }),
-    enabled: unlocked,
-    retry: false,
-  });
-
-  const flatFeeQuery = useQuery({
-    queryKey: ["inboxFlatFee"],
-    queryFn: async () => await api.listFlatFeeLeads({ limit: 50, passcode }),
-    enabled: unlocked,
-    retry: false,
-  });
-
-  const driversQuery = useQuery({
-    queryKey: ["inboxDrivers"],
-    queryFn: async () => await api.listDriverApplications({ limit: 50, passcode }),
-    enabled: unlocked,
-    retry: false,
-  });
-
-  // Reviews waiting for approval — nothing goes public until the owner
-  // approves it here (security fix, 2026-12-10).
-  const pendingReviewsQuery = useQuery({
-    queryKey: ["inboxPendingReviews"],
-    queryFn: async () => await api.listPendingReviews({ limit: 50, passcode }),
-    enabled: unlocked,
-    retry: false,
-  });
-
-  const approveReview = useMutation({
-    mutationFn: async (id: number) => await api.approveReview({ id, passcode }),
-    onSuccess: () => {
-      void pendingReviewsQuery.refetch();
-      void queryClient.invalidateQueries({ queryKey: ["visitorReviews"] });
-    },
-  });
-  const deleteReview = useMutation({
-    mutationFn: async (id: number) => await api.deleteReview({ id, passcode }),
-    onSuccess: () => {
-      void pendingReviewsQuery.refetch();
-      void queryClient.invalidateQueries({ queryKey: ["visitorReviews"] });
-    },
-  });
-
-  const quotes = quotesQuery.data?.requests ?? [];
-  const messages = messagesQuery.data?.messages ?? [];
-  const documents = documentsQuery.data?.documents ?? [];
-  const blogPosts = blogQuery.data?.posts ?? [];
-  const flatFeeLeads = flatFeeQuery.data?.leads ?? [];
-  const driverApplications = driversQuery.data?.applications ?? [];
-  const pendingReviews = pendingReviewsQuery.data?.reviews ?? [];
-
-  // Publish-a-post form (moved here from the public Blog & Guides section —
-  // owner controls belong only in this passcode-gated area). It reuses the
-  // passcode the owner already unlocked the inbox with.
-  const [blogDraft, setBlogDraft] = useState({ title: "", category: "", content: "" });
-  const [blogError, setBlogError] = useState("");
-  const [blogPublished, setBlogPublished] = useState(false);
-  const publishPost = useMutation({
-    mutationFn: async () =>
-      await api.createBlogPost({
-        title: blogDraft.title,
-        category: blogDraft.category,
-        content: blogDraft.content,
-        passcode,
-      }),
-    onSuccess: () => {
-      setBlogPublished(true);
-      setBlogError("");
-      setBlogDraft({ title: "", category: "", content: "" });
-      void queryClient.invalidateQueries({ queryKey: ["blogPosts"] });
-    },
-    onError: (e) => {
-      setBlogPublished(false);
-      setBlogError(e instanceof Error ? e.message : "The post could not be published — please try again.");
-    },
-  });
-  const submitBlogPost = () => {
-    setBlogPublished(false);
-    if (!blogDraft.title.trim()) { setBlogError("Give the post a title."); return; }
-    if (!blogDraft.content.trim()) { setBlogError("Write the post content first."); return; }
-    setBlogError("");
-    publishPost.mutate();
-  };
-  const loadError = quotesQuery.error ?? messagesQuery.error ?? documentsQuery.error ?? flatFeeQuery.error ?? driversQuery.error ?? pendingReviewsQuery.error;
-  const refreshing = quotesQuery.isFetching || messagesQuery.isFetching || documentsQuery.isFetching || flatFeeQuery.isFetching || driversQuery.isFetching || pendingReviewsQuery.isFetching;
-
-  const submitUnlock = () => {
-    if (!passcode) { setUnlockError("Enter the owner passcode to open the inbox."); return; }
-    setUnlockError("");
-    unlock.mutate();
-  };
-
-  const lockInbox = () => {
-    setUnlocked(false);
-    setPasscode("");
-    setUnlockError("");
-    void queryClient.removeQueries({ queryKey: ["inboxQuotes"] });
-    void queryClient.removeQueries({ queryKey: ["inboxMessages"] });
-    void queryClient.removeQueries({ queryKey: ["inboxDocuments"] });
-    void queryClient.removeQueries({ queryKey: ["inboxFlatFee"] });
-    void queryClient.removeQueries({ queryKey: ["inboxDrivers"] });
-    void queryClient.removeQueries({ queryKey: ["inboxPendingReviews"] });
-  };
-
-  const refreshInbox = () => {
-    void quotesQuery.refetch();
-    void messagesQuery.refetch();
-    void documentsQuery.refetch();
-    void blogQuery.refetch();
-    void flatFeeQuery.refetch();
-    void driversQuery.refetch();
-    void pendingReviewsQuery.refetch();
-  };
-
-  const tabBtn = (id: InboxTab, label: string, count: number) => (
-    <button
-      type="button"
-      onClick={() => setTab(id)}
-      aria-pressed={tab === id}
-      className={`rounded-md px-4 py-2.5 font-condensed text-base font-bold uppercase tracking-wider ${tab === id ? "bg-[var(--color-gold)] text-white" : "bg-[var(--color-panel2)] text-[var(--color-paper)] hover:bg-[var(--color-line)]"}`}
-    >
-      {label} ({count})
-    </button>
-  );
-
-  return (
-    <section id="owner-inbox" className="scroll-mt-28 bg-[var(--color-coal)] py-12 sm:py-16 lg:py-24">
-      <div className="mx-auto max-w-7xl px-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="mb-8 rounded-md border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-paper)] hover:border-[var(--color-gold)]"
-        >
-          ← Back to the Website
-        </button>
-        <Kicker>Owner Area</Kicker>
-        <h2 className="mt-4 font-condensed text-3xl font-bold uppercase text-[var(--color-paper)] sm:text-5xl">Owner Inbox</h2>
-        <p className="mt-4 max-w-2xl text-lg text-[var(--color-inkdim)]">
-          Quote requests, contact messages, uploaded setup documents, $120 flat fee claims and driving job applications from this website — newest first — plus blog publishing. Only the site owner can open this area.
-        </p>
-
-        <div className="mt-8 rounded-xl border border-[var(--color-line)] bg-[var(--color-panel)] p-6">
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className="flex w-full items-center justify-between gap-4 text-left"
-          >
-            <span className="font-condensed text-lg font-bold uppercase tracking-wider text-[var(--color-paper)]">
-              {unlocked ? "Inbox — Unlocked" : "Open the Inbox"}
-            </span>
-            <IconChevron className={`h-5 w-5 shrink-0 text-[var(--color-gold)] transition-transform ${open ? "rotate-180" : ""}`} />
-          </button>
-
-          {open && !unlocked && (
-            <form
-              className="mt-5 space-y-3.5 border-t border-[var(--color-line)] pt-5"
-              onSubmit={(e) => { e.preventDefault(); submitUnlock(); }}
-              noValidate
-            >
-              <p className="text-[15px] leading-relaxed text-[var(--color-mist)]">
-                Enter the owner passcode to see everything carriers have sent through this website. Wrong tries slow down further tries, so guessing the passcode takes far too long to be worth trying.
-              </p>
-              <div className="max-w-md">
-                <label className={labelCls} htmlFor="inbox-passcode">Owner Passcode *</label>
-                <input id="inbox-passcode" {...FIELDS.listQuoteRequests.passcode} type="password" className={inputCls} placeholder="Owner passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} autoComplete="current-password" />
-              </div>
-              {unlockError && <p className="text-[15px] font-semibold text-[#c8102e]" role="alert">{unlockError}</p>}
-              <button
-                type="submit"
-                disabled={unlock.isPending}
-                className="rounded-md bg-[var(--color-gold)] px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60"
-              >
-                {unlock.isPending ? "Checking…" : "Unlock Inbox"}
-              </button>
-            </form>
-          )}
-
-          {open && unlocked && (
-            <div className="mt-5 border-t border-[var(--color-line)] pt-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Inbox sections">
-                  {tabBtn("quotes", "Quote Requests", quotes.length)}
-                  {tabBtn("messages", "Messages", messages.length)}
-                  {tabBtn("documents", "Documents", documents.length)}
-                  {tabBtn("blog", "Blog Posts", blogPosts.length)}
-                  {tabBtn("flatfee", "Flat Fee $120", flatFeeLeads.length)}
-                  {tabBtn("drivers", "Driving Jobs", driverApplications.length)}
-                  {tabBtn("reviews", "Reviews to Approve", pendingReviews.length)}
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={refreshInbox}
-                    disabled={refreshing}
-                    className="rounded-md border border-[var(--color-line)] px-4 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-paper)] hover:border-[var(--color-gold)] disabled:opacity-60"
-                  >
-                    {refreshing ? "Refreshing…" : "Refresh"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={lockInbox}
-                    className="rounded-md border border-[var(--color-line)] px-4 py-2.5 font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-paper)] hover:border-[var(--color-gold)]"
-                  >
-                    Lock Inbox
-                  </button>
-                </div>
-              </div>
-
-              {loadError && (
-                <p className="mt-4 text-[15px] font-semibold text-[#c8102e]" role="alert">
-                  {loadError instanceof Error ? loadError.message : "The inbox could not be loaded — please lock it and try again."}
-                </p>
-              )}
-
-              <div className="mt-5 space-y-4">
-                {tab === "quotes" && (
-                  quotesQuery.isLoading ? (
-                    <p className="text-[15px] text-[var(--color-mist)]" role="status">Loading quote requests…</p>
-                  ) : quotes.length === 0 ? (
-                    <p className="text-[15px] text-[var(--color-mist)]">No quote requests yet. When a carrier sends the Get a Quote form, it will appear here.</p>
-                  ) : (
-                    quotes.map((q) => <QuoteCard key={q.id} q={q} />)
-                  )
-                )}
-                {tab === "messages" && (
-                  messagesQuery.isLoading ? (
-                    <p className="text-[15px] text-[var(--color-mist)]" role="status">Loading messages…</p>
-                  ) : messages.length === 0 ? (
-                    <p className="text-[15px] text-[var(--color-mist)]">No contact messages yet. Messages sent from the contact form will appear here.</p>
-                  ) : (
-                    messages.map((m) => <MessageCard key={m.id} m={m} />)
-                  )
-                )}
-                {tab === "documents" && (
-                  documentsQuery.isLoading ? (
-                    <p className="text-[15px] text-[var(--color-mist)]" role="status">Loading documents…</p>
-                  ) : documents.length === 0 ? (
-                    <p className="text-[15px] text-[var(--color-mist)]">No documents uploaded yet. Setup documents carriers upload from the checklist will appear here, ready to download.</p>
-                  ) : (
-                    documents.map((d) => <DocumentCard key={d.id} d={d} />)
-                  )
-                )}
-                {tab === "flatfee" && (
-                  flatFeeQuery.isLoading ? (
-                    <p className="text-[15px] text-[var(--color-mist)]" role="status">Loading flat fee claims…</p>
-                  ) : flatFeeLeads.length === 0 ? (
-                    <p className="text-[15px] text-[var(--color-mist)]">No $120 flat fee claims yet. When a carrier claims the offer from the hero form, their details will appear here.</p>
-                  ) : (
-                    flatFeeLeads.map((lead) => <FlatFeeLeadCard key={lead.id} lead={lead} />)
-                  )
-                )}
-                {tab === "drivers" && (
-                  driversQuery.isLoading ? (
-                    <p className="text-[15px] text-[var(--color-mist)]" role="status">Loading driving job applications…</p>
-                  ) : driverApplications.length === 0 ? (
-                    <p className="text-[15px] text-[var(--color-mist)]">No driving job applications yet. When a driver applies from the Driver Recruitment banner's Apply Now form, their name, phone, license and state will appear here.</p>
-                  ) : (
-                    driverApplications.map((app) => <DriverApplicationCard key={app.id} app={app} />)
-                  )
-                )}
-                {tab === "reviews" && (
-                  pendingReviewsQuery.isLoading ? (
-                    <p className="text-[15px] text-[var(--color-mist)]" role="status">Loading reviews waiting for approval…</p>
-                  ) : pendingReviews.length === 0 ? (
-                    <p className="text-[15px] text-[var(--color-mist)]">No reviews waiting for approval. New reviews from the Add a Review form appear here first — nothing goes live on the site until you approve it.</p>
-                  ) : (
-                    <div className="space-y-4">
-                      <p className="text-[15px] leading-relaxed text-[var(--color-mist)]">
-                        Approve a review to publish it in the public Reviews section, or delete it to drop it for good.
-                      </p>
-                      {pendingReviews.map((r) => (
-                        <PendingReviewCard
-                          key={r.id}
-                          r={r}
-                          onApprove={() => approveReview.mutate(r.id)}
-                          onDelete={() => deleteReview.mutate(r.id)}
-                          busy={approveReview.isPending || deleteReview.isPending}
-                        />
-                      ))}
-                    </div>
-                  )
-                )}
-                {tab === "blog" && (
-                  <div>
-                    <form
-                      className="space-y-3.5"
-                      onSubmit={(e) => { e.preventDefault(); submitBlogPost(); }}
-                      noValidate
-                    >
-                      <p className="text-[15px] leading-relaxed text-[var(--color-mist)]">
-                        Write a post and publish — it appears at the top of the public Blog &amp; Guides section right away. Leave a blank line between paragraphs.
-                      </p>
-                      <div>
-                        <label className={labelCls} htmlFor="owner-blog-title">Title *</label>
-                        <input id="owner-blog-title" {...FIELDS.createBlogPost.title} className={inputCls} placeholder="e.g. How to Keep Your Truck Loaded in a Slow Market" value={blogDraft.title} onChange={(e) => setBlogDraft((d) => ({ ...d, title: e.target.value }))} />
-                      </div>
-                      <div>
-                        <label className={labelCls} htmlFor="owner-blog-category">Category</label>
-                        <input id="owner-blog-category" {...FIELDS.createBlogPost.category} className={inputCls} placeholder="e.g. Dispatch Tips" value={blogDraft.category} onChange={(e) => setBlogDraft((d) => ({ ...d, category: e.target.value }))} />
-                      </div>
-                      <div>
-                        <label className={labelCls} htmlFor="owner-blog-content">Content *</label>
-                        <textarea id="owner-blog-content" {...FIELDS.createBlogPost.content} className={`${inputCls} min-h-44`} placeholder="Write the post here. Leave a blank line between paragraphs." value={blogDraft.content} onChange={(e) => setBlogDraft((d) => ({ ...d, content: e.target.value }))} />
-                      </div>
-                      {blogError && <p className="text-[15px] font-semibold text-[#c8102e]" role="alert">{blogError}</p>}
-                      {blogPublished && (
-                        <p className="flex items-center gap-2 text-[15px] font-semibold text-[var(--color-paper)]" role="status">
-                          <IconCheck className="h-5 w-5 text-[var(--color-gold)]" /> Published — your post is now live at the top of Blog &amp; Guides.
-                        </p>
-                      )}
-                      <button
-                        type="submit"
-                        disabled={publishPost.isPending}
-                        className="rounded-md bg-[var(--color-gold)] px-6 py-3 font-condensed text-base font-bold uppercase tracking-wider text-white hover:bg-[var(--color-goldsoft)] disabled:opacity-60"
-                      >
-                        {publishPost.isPending ? "Publishing…" : "Publish Post"}
-                      </button>
-                    </form>
-                    <div className="mt-6 border-t border-[var(--color-line)] pt-5">
-                      <p className="font-condensed text-base font-bold uppercase tracking-wider text-[var(--color-paper)]">Published posts ({blogPosts.length})</p>
-                      {blogQuery.isLoading ? (
-                        <p className="mt-3 text-[15px] text-[var(--color-mist)]" role="status">Loading published posts…</p>
-                      ) : blogPosts.length === 0 ? (
-                        <p className="mt-3 text-[15px] text-[var(--color-mist)]">No blog posts published yet — the public section currently shows the built-in guides only.</p>
-                      ) : (
-                        <ul className="mt-3 space-y-2.5">
-                          {blogPosts.map((p) => (
-                            <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-3">
-                              <span className="font-semibold text-[var(--color-paper)]">{p.title}</span>
-                              <span className="text-sm text-[var(--color-mist)]">{p.category || "Blog"} · {fmtInboxDate(p.createdAt)}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ---------------------------------- footer --------------------------------- */
-
 function Footer({ onGoSection }: { onGoSection: (id: string) => void }) {
   // Site dates follow Katy, TX time (US Central, America/Chicago).
   const year = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric" }).format(new Date());
   return (
-    <footer className="bg-[#0a1f3d] py-10 sm:py-12">
+    <footer className="border-t border-[var(--rx-header-border)] bg-[var(--rx-footer-bg)] py-10 sm:py-12">
       <div className="mx-auto max-w-7xl px-4">
-        <div className="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1.2fr]">
-          <div>
-            <p className="inline-flex items-center gap-1 rounded-lg bg-white py-2 pl-2 pr-3">
+        <div className="row g-4 g-lg-5">
+          <div className="col-12 col-md-6 col-lg-4">
+            <p className="inline-flex items-center gap-1 rounded-lg border border-[var(--rx-logo-plate-border)] bg-[var(--rx-logo-plate)] py-2 pl-2 pr-3 shadow-sm">
               <img src={emblemImg} alt="" className="h-11 w-auto" />
-              <LogoWordmark nameClass="text-[21px]" tagClass="text-[8px] tracking-[0.12em] min-[420px]:text-[9px] min-[420px]:tracking-[0.18em]" />
+              <LogoWordmark nameClass="text-[1.3125rem]" tagClass="text-[0.5rem] tracking-[0.12em] min-[420px]:text-[0.5625rem] min-[420px]:tracking-[0.18em]" />
             </p>
-            <p className="mt-4 max-w-xs leading-relaxed text-white/70">
+            <p className="mt-4 max-w-xs leading-relaxed text-[var(--rx-inverse-muted)]">
               Premium truck dispatch and complete back-office support for owner-operators and small fleets across the United States. Move more. Earn more. Stress less.
             </p>
-            <p className="mt-4 font-condensed text-lg font-bold uppercase tracking-wider text-white">
+            <p className="mt-4 font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)]">
               Our goal is simple: <span className="text-[#c8102e]">Your success!</span>
             </p>
           </div>
-          <nav aria-label="Footer services">
-            <h3 className="font-condensed text-lg font-bold uppercase tracking-wider text-white">Services</h3>
-            <ul className="mt-4 space-y-2.5 text-white/70">
-              <li><button type="button" onClick={() => onGoSection("services")} className="py-0.5 hover:text-white">Truck Dispatching</button></li>
+          <nav aria-label="Footer services" className="col-12 col-md-6 col-lg-2">
+            <h3 className="font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)]">Services</h3>
+            <ul className="mt-4 space-y-2.5 text-[var(--rx-inverse-muted)]">
+              <li><button type="button" onClick={() => onGoSection("services")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">Truck Dispatching</button></li>
               {SERVICE_PAGES.map((s) => (
-                <li key={s.slug}><a href={serviceHref(s.slug)} className="inline-block py-0.5 hover:text-white">{s.title}</a></li>
+                <li key={s.slug}><a href={serviceHref(s.slug)} className="inline-block py-0.5 hover:text-[var(--rx-inverse-ink)]">{s.title}</a></li>
               ))}
             </ul>
           </nav>
-          <nav aria-label="Footer company">
-            <h3 className="font-condensed text-lg font-bold uppercase tracking-wider text-white">Company</h3>
-            <ul className="mt-4 space-y-2.5 text-white/70">
-              <li><button type="button" onClick={() => onGoSection("about")} className="py-0.5 hover:text-white">About Us</button></li>
-              <li><button type="button" onClick={() => onGoSection("why-us")} className="py-0.5 hover:text-white">Why Us</button></li>
-              <li><button type="button" onClick={() => onGoSection("verify")} className="py-0.5 hover:text-white">Verify a Carrier</button></li>
-              <li><button type="button" onClick={() => onGoSection("guides")} className="py-0.5 hover:text-white">Guides &amp; Blog</button></li>
-              <li><button type="button" onClick={() => onGoSection("reviews")} className="py-0.5 hover:text-white">Reviews</button></li>
-              <li><button type="button" onClick={() => onGoSection("quote")} className="py-0.5 hover:text-white">Get a Quote</button></li>
+          <nav aria-label="Footer company" className="col-12 col-md-6 col-lg-2">
+            <h3 className="font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)]">Company</h3>
+            <ul className="mt-4 space-y-2.5 text-[var(--rx-inverse-muted)]">
+              <li><button type="button" onClick={() => onGoSection("about")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">About Us</button></li>
+              <li><button type="button" onClick={() => onGoSection("why-us")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">Why Us</button></li>
+              <li><button type="button" onClick={() => onGoSection("verify")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">Verify a Carrier</button></li>
+              <li><button type="button" onClick={() => onGoSection("guides")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">Guides &amp; Blog</button></li>
+              <li><button type="button" onClick={() => onGoSection("reviews")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">Reviews</button></li>
+              <li><button type="button" onClick={() => onGoSection("quote")} className="py-0.5 hover:text-[var(--rx-inverse-ink)]">Get a Quote</button></li>
             </ul>
           </nav>
-          <div>
-            <h3 className="font-condensed text-lg font-bold uppercase tracking-wider text-white">Get in Touch</h3>
-            <ul className="mt-4 space-y-3 text-white/70">
-              <li><a href={`mailto:${EMAIL}`} className="flex items-center gap-2.5 hover:text-white"><IconMail className="h-4 w-4 shrink-0 text-[#c8102e]" /> {EMAIL}</a></li>
-              <li><a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="flex items-center gap-2.5 hover:text-white"><IconWhatsApp className="h-4 w-4 shrink-0 text-[#c8102e]" /> WhatsApp {WHATSAPP_DISPLAY}</a></li>
-              <li><a href={TEL_LINK} className="flex items-center gap-2.5 hover:text-white"><IconPhone className="h-4 w-4 shrink-0 text-[#c8102e]" /> Call {WHATSAPP_DISPLAY}</a></li>
-              <li><a href={MAPS_LINK} target="_blank" rel="noreferrer" className="flex items-start gap-2.5 hover:text-white"><IconPin className="mt-0.5 h-4 w-4 shrink-0 text-[#c8102e]" /> <span>{ADDRESS_LINE1}<br />{ADDRESS_LINE2}</span></a></li>
+          <div className="col-12 col-md-6 col-lg-4">
+            <h3 className="font-condensed text-lg font-bold uppercase tracking-wider text-[var(--rx-inverse-ink)]">Get in Touch</h3>
+            <ul className="mt-4 space-y-3 text-[var(--rx-inverse-muted)]">
+              <li><a href={`mailto:${EMAIL}`} className="flex items-center gap-2.5 hover:text-[var(--rx-inverse-ink)]"><IconMail className="h-4 w-4 shrink-0 text-[#c8102e]" /> {EMAIL}</a></li>
+              <li><a href={WHATSAPP_LINK} target="_blank" rel="noreferrer" className="flex items-center gap-2.5 hover:text-[var(--rx-inverse-ink)]"><IconWhatsApp className="h-4 w-4 shrink-0 text-[#c8102e]" /> WhatsApp {WHATSAPP_DISPLAY}</a></li>
+              <li><a href={TEL_LINK} className="flex items-center gap-2.5 hover:text-[var(--rx-inverse-ink)]"><IconPhone className="h-4 w-4 shrink-0 text-[#c8102e]" /> Call {CALL_DISPLAY}</a></li>
+              <li><a href={MAPS_LINK} target="_blank" rel="noreferrer" className="flex items-start gap-2.5 hover:text-[var(--rx-inverse-ink)]"><IconPin className="mt-0.5 h-4 w-4 shrink-0 text-[#c8102e]" /> <span>{ADDRESS_LINE1}<br />{ADDRESS_LINE2}</span></a></li>
               <li className="flex items-start gap-2.5"><IconClock className="mt-0.5 h-4 w-4 shrink-0 text-[#c8102e]" /> Mon–Fri 8 AM–5 PM CT · Sat–Sun 8 AM–12 PM CT<br />24/7 after-hours dispatcher support</li>
             </ul>
           </div>
         </div>
-        <div className="mt-11 flex flex-col items-center justify-between gap-3 border-t border-white/10 pt-6 text-sm text-white/60 sm:flex-row">
+        <div className="mt-11 flex flex-col items-center justify-between gap-3 border-t border-[var(--rx-inverse-border)] pt-6 text-sm text-[var(--rx-inverse-faint)] sm:flex-row">
           <p>© {year} RoadxSolutions. All rights reserved.</p>
           <p>Carrier data shown via the official FMCSA SAFER database.</p>
         </div>
@@ -3540,6 +2861,23 @@ function Footer({ onGoSection }: { onGoSection: (id: string) => void }) {
 /* ------------------------------------ app ----------------------------------- */
 
 export function App() {
+  // Whole-site dark/light theme (owner, 2026-12-19): the header toggle
+  // flips <html data-theme> and every section follows it (see the
+  // theme tokens in theme.css). The choice is remembered in
+  // localStorage; a first visit follows the device's own setting.
+  // Applied in a layout effect so the saved theme is on <html> before
+  // the first paint — no flash of the wrong theme on open.
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const saved = window.localStorage.getItem("roadx-theme");
+      if (saved === "dark" || saved === "light") return saved;
+    } catch { /* storage unavailable: fall through to device setting */ }
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { window.localStorage.setItem("roadx-theme", theme); } catch { /* ignore */ }
+  }, [theme]);
   const [quoteTruck, setQuoteTruck] = useState("Dry Van");
   const [truckIndex, setTruckIndex] = useState(1);
 
@@ -3549,7 +2887,6 @@ export function App() {
     scrollToId("truck-types");
   };
   const [serviceSlug, setServiceSlug] = useState<string | null>(() => parseServiceSlug());
-  const [ownerView, setOwnerView] = useState<boolean>(() => parseOwnerHash());
   const pendingSection = useRef<string | null>(null);
 
   // Start downloading the 3D truck model the moment the site opens, so
@@ -3564,10 +2901,8 @@ export function App() {
   useEffect(() => {
     const onHash = () => {
       const slug = parseServiceSlug();
-      const owner = parseOwnerHash();
       setServiceSlug(slug);
-      setOwnerView(owner);
-      if (slug || owner) {
+      if (slug) {
         window.scrollTo({ top: 0 });
       } else if (pendingSection.current) {
         const id = pendingSection.current;
@@ -3579,9 +2914,8 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // True while any hash-routed view (a service page or the hidden
-  // owner inbox) is showing instead of the home page.
-  const routedView = serviceSlug !== null || ownerView;
+  // True while a hash-routed service page is showing instead of home.
+  const routedView = serviceSlug !== null;
 
   const goSection = (id: string) => {
     if (routedView) {
@@ -3590,7 +2924,6 @@ export function App() {
         window.location.hash = "";
       } else {
         setServiceSlug(null);
-        setOwnerView(false);
         window.setTimeout(() => scrollToId(id), 60);
       }
     } else {
@@ -3605,7 +2938,6 @@ export function App() {
         window.location.hash = "";
       } else {
         setServiceSlug(null);
-        setOwnerView(false);
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
@@ -3631,12 +2963,10 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] font-[family-name:var(--font-body)]">
-      <Header onGoSection={goSection} onGoHome={goHome} />
+      <Header onGoSection={goSection} onGoHome={goHome} theme={theme} onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")} />
       <main>
         {activeService ? (
           <ServicePage service={activeService} onBackToServices={() => goSection("services")} onGoSection={goSection} />
-        ) : ownerView ? (
-          <OwnerInbox onBack={goHome} />
         ) : (
           <>
             <ErrorBoundary fallback={<TruckStageEmpty />}>
@@ -3646,7 +2976,7 @@ export function App() {
             {/* Scroll-driven container journey (stack -> crane -> truck
                 -> doors -> services), the lightweight reel-style
                 animation layer. The 360 truck above is untouched. */}
-            <ScrollJourney onSkip={() => scrollToId("services")} />
+            <ScrollJourney onSkip={() => scrollToId("services")} dark={theme === "dark"} />
             <Services />
             <About />
             <TruckTypes onQuote={quoteFor} active={truckIndex} onSelect={setTruckIndex} />

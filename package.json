@@ -1,5 +1,5 @@
 {
-  "name": "roadxsolutions",
+  "name": "hatch-ts-space-roadxsolutions",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.3.10",
@@ -12,6 +12,7 @@
   "dependencies": {
     "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
     "@tanstack/react-query": "5.100.10",
+    "bootstrap": "5.3.3",
     "drizzle-orm": "0.45.2",
     "react": "19.2.5",
     "react-dom": "19.2.5",

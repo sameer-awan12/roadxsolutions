@@ -18,7 +18,7 @@
 // WebGL or the model genuinely cannot run on a device, the stage stays
 // empty navy — never a photo.
 //
-// The model file itself was slimmed down for weak webviews (the
+// The model file itself was slimmed down for weak webviews (the app
 // app's embedded browser among them), because the original packaging
 // asked the GPU path to do several expensive things before the first
 // frame could appear:
@@ -895,10 +895,13 @@ function TruckFallback2D() {
   );
 }
 
+// The stage follows the site theme (owner, 2026-12-19): white/light
+// in light theme, deep navy in dark theme — the black truck reads
+// clearly on both. The canvas itself stays transparent.
 const SECTION_CLASS =
-  "relative w-full overflow-hidden bg-gradient-to-b from-[#0a1f3d] via-[#0a1f3d] to-[#081a36]";
+  "relative w-full overflow-hidden bg-[linear-gradient(to_bottom,var(--rx-stage-from),var(--rx-stage-via),var(--rx-stage-to))]";
 const STAGE_CLASS =
-  "relative mx-auto h-[220px] w-full max-w-5xl sm:h-[370px] lg:h-[420px]";
+  "relative mx-auto h-[13.75rem] w-full max-w-5xl sm:h-[23.125rem] lg:h-[26.25rem]";
 
 // Empty navy stage used as the error-boundary fallback in App.tsx: if
 // the viewer component itself ever throws during render, the top of

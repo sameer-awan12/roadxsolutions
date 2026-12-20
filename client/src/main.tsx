@@ -34,12 +34,19 @@ if (!rootEl) {
 // effect error anywhere in the app left the owner staring at a pure
 // white panel with no explanation and no way out.
 function SiteLoadFallback() {
+  // Match the visitor's saved theme (or their device setting) so even
+  // the load-failure screen is never stuck in the other theme.
+  let dark = false;
+  try {
+    const saved = window.localStorage.getItem("roadx-theme");
+    dark = saved === "dark" || (saved !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  } catch { /* storage unavailable: light fallback */ }
   return (
     <div
       style={{
         minHeight: "100vh",
-        background: "#0a1f3d",
-        color: "#ffffff",
+        background: dark ? "#071630" : "#ffffff",
+        color: dark ? "#ffffff" : "#0a1f3d",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -53,7 +60,7 @@ function SiteLoadFallback() {
       <p style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>RoadxSolutions</p>
       <p style={{ maxWidth: 430, margin: 0, lineHeight: 1.5, opacity: 0.85 }}>
         The site hit a problem while loading on this device. Please reload — if it keeps
-        happening, reach us on WhatsApp +92 339 4126983 or at zackalbert.dispatch@gmail.com.
+        happening, reach us on WhatsApp (249) 570-8001 or at zackalbert.dispatch@gmail.com.
       </p>
       <button
         type="button"

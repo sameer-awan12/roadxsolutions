@@ -6,22 +6,64 @@
     <meta name="color-scheme" content="light dark" />
     <!-- Content Security Policy (security fix, 2026-12-10): everything the
          page loads is same-origin (scripts, self-hosted fonts, images) —
-         the only outside destinations are plain links (WhatsApp, Maps),
+         the only outside destinations are plain links (WhatsApp, Maps) and
+         Formspree (form submissions, connect-src/form-action below),
          which this does not cover. frame-ancestors cannot be set from a
          meta tag; it needs a host response header, which this space's
          host does not expose to the app — flagged for the host instead. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: data: https://formspree.io; media-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://formspree.io" />
     <!-- Placeholder icon link: main.tsx points it at the bundled RX emblem
          favicon asset on load (a /favicon.ico fetch would live outside the
          space's routes and fail auth). -->
     <link rel="icon" href="data:," />
-    <title>RoadxSolutions</title>
+    <title>RoadxSolutions -- Smart Dispatch Stronger Profits --</title>
+    <meta name="description" content="Truck dispatch services for owner-operators and carriers across the USA. Load booking, rate negotiation, paperwork and 24/7 dispatcher support from RoadxSolutions." />
+    <!-- Link preview (Open Graph + Twitter card, 2026-12-20): sharing the
+         site link shows this title, description and image. No domain is
+         live yet, so og:image / twitter:image use the relative path
+         "og-image.jpg" (the hero photo, shipped at the root of the
+         deploy folder) instead of an invented absolute URL — when the
+         real domain goes live, change both to the absolute
+         https://<domain>/og-image.jpg so every platform picks it up. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RoadxSolutions" />
+    <meta property="og:title" content="RoadxSolutions -- Smart Dispatch Stronger Profits --" />
+    <meta property="og:description" content="Truck dispatch services for owner-operators and carriers across the USA. Load booking, rate negotiation, paperwork and 24/7 dispatcher support from RoadxSolutions." />
+    <meta property="og:image" content="og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="508" />
+    <meta property="og:image:alt" content="RoadxSolutions -- Smart Dispatch Stronger Profits --" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="RoadxSolutions -- Smart Dispatch Stronger Profits --" />
+    <meta name="twitter:description" content="Truck dispatch services for owner-operators and carriers across the USA. Load booking, rate negotiation, paperwork and 24/7 dispatcher support from RoadxSolutions." />
+    <meta name="twitter:image" content="og-image.jpg" />
+    <meta name="twitter:image:alt" content="RoadxSolutions -- Smart Dispatch Stronger Profits --" />
+    <!-- Loading placeholder colours follow the device theme until React
+         applies the visitor's saved theme on first render. -->
+    <style>
+      .rx-loading { background: #ffffff; color: #0a1f3d; }
+      @media (prefers-color-scheme: dark) {
+        .rx-loading { background: #071630; color: #ffffff; }
+      }
+    </style>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
     <div
       data-generated-space-root=""
       data-generated-space-slug="roadxsolutions"
-    ></div>
+    >
+      <!-- Loading placeholder (2026-12-19): replaced by React on first
+           render. Before this, any delay or failure loading the app
+           bundle left a pure white screen with no sign of life. -->
+      <div
+        class="rx-loading"
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:system-ui,sans-serif"
+      >
+        <p style="font-size:26px;font-weight:700;margin:0">RoadxSolutions</p>
+        <p style="margin:0;opacity:0.85">Loading…</p>
+      </div>
+    </div>
   </body>
 </html>

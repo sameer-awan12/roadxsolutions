@@ -240,16 +240,18 @@ function ContainerBox({
   fill,
   stripe,
   label,
+  dark = true,
 }: {
   x: number;
   y: number;
   fill: string;
   stripe: string;
   label?: string;
+  dark?: boolean;
 }) {
   return (
     <g>
-      <rect x={x} y={y} width={300} height={72} rx={4} fill={fill} stroke="rgba(255,255,255,0.55)" strokeWidth={2} />
+      <rect x={x} y={y} width={300} height={72} rx={4} fill={fill} stroke={dark ? "rgba(255,255,255,0.55)" : "rgba(10,31,61,0.4)"} strokeWidth={2} />
       <rect x={x} y={y} width={300} height={10} fill={stripe} />
       {Array.from({ length: 9 }, (_, i) => (
         <line
@@ -258,7 +260,7 @@ function ContainerBox({
           y1={y + 14}
           x2={x + 34 + i * 30}
           y2={y + 66}
-          stroke="rgba(255,255,255,0.22)"
+          stroke={dark ? "rgba(255,255,255,0.22)" : "rgba(10,31,61,0.18)"}
           strokeWidth={5}
         />
       ))}
@@ -280,11 +282,11 @@ function ContainerBox({
   );
 }
 
-function Wheel({ cx, cy, r, rotate }: { cx: number; cy: number; r: number; rotate: number }) {
+function Wheel({ cx, cy, r, rotate, dark = true }: { cx: number; cy: number; r: number; rotate: number; dark?: boolean }) {
   return (
     <g>
-      <circle cx={cx} cy={cy} r={r} fill="#0b1526" stroke="rgba(255,255,255,0.7)" strokeWidth={3} />
-      <g transform={`rotate(${rotate} ${cx} ${cy})`} stroke="rgba(255,255,255,0.65)" strokeWidth={4}>
+      <circle cx={cx} cy={cy} r={r} fill="#0b1526" stroke={dark ? "rgba(255,255,255,0.7)" : "rgba(10,31,61,0.55)"} strokeWidth={3} />
+      <g transform={`rotate(${rotate} ${cx} ${cy})`} stroke={dark ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.75)"} strokeWidth={4}>
         <line x1={cx - r + 5} y1={cy} x2={cx + r - 5} y2={cy} />
         <line x1={cx} y1={cy - r + 5} x2={cx} y2={cy + r - 5} />
       </g>
@@ -299,7 +301,7 @@ function Wheel({ cx, cy, r, rotate }: { cx: number; cy: number; r: number; rotat
  * `staticMode` freezes the landed moment with the crane gone, for the
  * reduced-motion version.
  */
-function JourneyScene({ p, staticMode = false }: { p: number; staticMode?: boolean }) {
+function JourneyScene({ p, staticMode = false, dark = true }: { p: number; staticMode?: boolean; dark?: boolean }) {
   const lift = seg(p, 0.04, 0.2);
   const carry = seg(p, 0.2, 0.4);
   const lower = seg(p, 0.36, 0.46);
@@ -313,6 +315,11 @@ function JourneyScene({ p, staticMode = false }: { p: number; staticMode?: boole
   const stackOpacity = 1 - drive * 0.75;
   const trolleyX = cx + 150;
   const dashOffset = -((p * 900) % 120);
+  // Scene linework flips with the theme: pale lines on the navy
+  // journey in dark theme, navy lines on the light journey in light
+  // theme, so the animation itself is never stuck in the old theme.
+  const line = dark ? "rgba(255,255,255,0.75)" : "rgba(10,31,61,0.6)";
+  const lineSoft = dark ? "rgba(255,255,255,0.5)" : "rgba(10,31,61,0.42)";
 
   return (
     <svg
@@ -322,7 +329,7 @@ function JourneyScene({ p, staticMode = false }: { p: number; staticMode?: boole
       aria-label="Animation: a container is lifted from a stack by a crane, placed on a RoadxSolutions truck, and the truck drives away"
     >
       {/* gantry crane */}
-      <g opacity={gantryOpacity} stroke="rgba(255,255,255,0.75)" strokeWidth={7}>
+      <g opacity={gantryOpacity} stroke={line} strokeWidth={7}>
         <line x1={36} y1={470} x2={36} y2={84} />
         <line x1={990} y1={470} x2={990} y2={84} />
         <line x1={20} y1={84} x2={1010} y2={84} />
@@ -331,20 +338,20 @@ function JourneyScene({ p, staticMode = false }: { p: number; staticMode?: boole
       </g>
       <g opacity={gantryOpacity}>
         <rect x={trolleyX - 34} y={66} width={68} height={30} rx={4} fill="#c8102e" />
-        <line x1={trolleyX - 110} y1={96} x2={cx + 26} y2={cy} stroke="rgba(255,255,255,0.8)" strokeWidth={3} />
-        <line x1={trolleyX + 110} y1={96} x2={cx + 274} y2={cy} stroke="rgba(255,255,255,0.8)" strokeWidth={3} />
+        <line x1={trolleyX - 110} y1={96} x2={cx + 26} y2={cy} stroke={line} strokeWidth={3} />
+        <line x1={trolleyX + 110} y1={96} x2={cx + 274} y2={cy} stroke={line} strokeWidth={3} />
         <rect x={cx + 8} y={cy - 12} width={284} height={12} fill="#c8102e" />
       </g>
 
       {/* container stack (left) */}
       <g opacity={stackOpacity} transform={`translate(${-drive * 110} 0)`}>
-        <ContainerBox x={60} y={398} fill="#12294d" stripe="#c8102e" />
-        <ContainerBox x={60} y={322} fill="#1b3a68" stripe="rgba(255,255,255,0.35)" />
-        <ContainerBox x={392} y={398} fill="#0e2242" stripe="rgba(255,255,255,0.3)" />
+        <ContainerBox x={60} y={398} fill={dark ? "#12294d" : "#b9cadd"} stripe="#c8102e" dark={dark} />
+        <ContainerBox x={60} y={322} fill={dark ? "#1b3a68" : "#8fa8c4"} stripe={dark ? "rgba(255,255,255,0.35)" : "rgba(10,31,61,0.35)"} dark={dark} />
+        <ContainerBox x={392} y={398} fill={dark ? "#0e2242" : "#cdd9e8"} stripe={dark ? "rgba(255,255,255,0.3)" : "rgba(10,31,61,0.3)"} dark={dark} />
       </g>
 
       {/* speed lines while driving */}
-      <g opacity={drive * (1 - drive) * 2.4} stroke="rgba(255,255,255,0.5)" strokeWidth={5} strokeLinecap="round">
+      <g opacity={drive * (1 - drive) * 2.4} stroke={lineSoft} strokeWidth={5} strokeLinecap="round">
         <line x1={180} y1={330} x2={330} y2={330} />
         <line x1={120} y1={372} x2={320} y2={372} />
         <line x1={200} y1={414} x2={340} y2={414} />
@@ -352,28 +359,28 @@ function JourneyScene({ p, staticMode = false }: { p: number; staticMode?: boole
 
       {/* truck: trailer chassis + cab, container lands on the trailer */}
       <g transform={`translate(${drive * 330} 0)`}>
-        <rect x={560} y={398} width={380} height={16} fill="#e8eef6" />
+        <rect x={560} y={398} width={380} height={16} fill={dark ? "#e8eef6" : "#aebfd6"} />
         <rect x={560} y={414} width={380} height={8} fill="#c8102e" />
         {/* cab */}
         <path
           d="M940 470 L940 330 Q940 316 954 316 L1006 316 L1058 372 Q1066 380 1078 382 L1108 388 Q1122 391 1122 406 L1122 470 Z"
-          fill="#f4f7fb"
+          fill={dark ? "#f4f7fb" : "#ffffff"}
           stroke="rgba(10,31,61,0.35)"
           strokeWidth={2}
         />
         <path d="M956 332 L1000 332 L1042 376 L956 376 Z" fill="#0a1f3d" />
         <rect x={940} y={398} width={182} height={14} fill="#c8102e" />
         <rect x={1096} y={414} width={26} height={16} rx={3} fill="#ffd34d" />
-        <Wheel cx={648} cy={446} r={27} rotate={drive * 560} />
-        <Wheel cx={716} cy={446} r={27} rotate={drive * 560} />
-        <Wheel cx={1016} cy={446} r={29} rotate={drive * 560} />
+        <Wheel cx={648} cy={446} r={27} rotate={drive * 560} dark={dark} />
+        <Wheel cx={716} cy={446} r={27} rotate={drive * 560} dark={dark} />
+        <Wheel cx={1016} cy={446} r={29} rotate={drive * 560} dark={dark} />
       </g>
 
       {/* the travelling container (drawn last, above crane cables' load) */}
-      <ContainerBox x={cx} y={cy} fill="#ffffff" stripe="#c8102e" label="RoadxSolutions" />
+      <ContainerBox x={cx} y={cy} fill="#ffffff" stripe="#c8102e" label="RoadxSolutions" dark={dark} />
 
       {/* road */}
-      <line x1={0} y1={474} x2={1200} y2={474} stroke="rgba(255,255,255,0.55)" strokeWidth={3} />
+      <line x1={0} y1={474} x2={1200} y2={474} stroke={lineSoft} strokeWidth={3} />
       <g stroke="#c8102e" strokeWidth={6} strokeLinecap="round">
         {Array.from({ length: 12 }, (_, i) => (
           <line key={i} x1={i * 120 + dashOffset} y1={498} x2={i * 120 + dashOffset + 62} y2={498} />
@@ -428,7 +435,7 @@ const JOURNEY_STEPS = ["Stack", "Truck", "Road", "Services"];
  * and open again onto a light panel that hands over to Services.
  * Background colour travels navy → near-black navy → white with it.
  */
-export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
+export function ScrollJourney({ onSkip, dark = false }: { onSkip: () => void; dark?: boolean }) {
   const reduced = usePrefersReducedMotion();
   const sectionRef = useRef<HTMLElement | null>(null);
   const [p, setP] = useState(0);
@@ -493,19 +500,19 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
     // Static fallback: same story in one still frame, all words
     // readable, no sticky scroll track to travel through.
     return (
-      <section aria-label="From the stack to the road" className="relative overflow-hidden bg-[#0a1f3d] py-14 sm:py-20">
-        <GiantWord word="Dispatch" className="right-0 top-2 text-[24vw] text-white/[0.05] lg:text-[15rem]" />
+      <section aria-label="From the stack to the road" className="relative overflow-hidden bg-[var(--rx-inverse-bg)] py-14 sm:py-20">
+        <GiantWord word="Dispatch" className="right-0 top-2 text-[24vw] text-[var(--color-paper)]/[0.05] lg:text-[15rem]" />
         <div className="relative mx-auto max-w-6xl px-4">
-          <p className="font-condensed text-sm font-bold uppercase tracking-[0.3em] text-white/70">
+          <p className="font-condensed text-sm font-bold uppercase tracking-[0.3em] text-[var(--rx-inverse-muted)]">
             From the stack to the road
           </p>
-          <h2 className="mt-3 font-condensed text-4xl font-bold uppercase leading-none text-white sm:text-6xl">
+          <h2 className="mt-3 font-condensed text-4xl font-bold uppercase leading-none text-[var(--rx-inverse-ink)] sm:text-6xl">
             We Dispatch. <span className="text-[#c8102e]">You Drive.</span>
           </h2>
           <div className="mt-8">
-            <JourneyScene p={0.46} staticMode />
+            <JourneyScene p={0.46} staticMode dark={dark} />
           </div>
-          <ul className="mt-6 flex flex-wrap gap-x-8 gap-y-2 font-condensed text-xl font-bold uppercase tracking-wide text-white">
+          <ul className="mt-6 flex flex-wrap gap-x-8 gap-y-2 font-condensed text-xl font-bold uppercase tracking-wide text-[var(--rx-inverse-ink)]">
             {JOURNEY_SERVICES.map((s) => (
               <li key={s} className="flex items-center gap-2">
                 <span className="h-2 w-2 bg-[#c8102e]" aria-hidden="true" /> {s}
@@ -518,10 +525,18 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
   }
 
   const light = seg(p, 0.68, 0.88);
+  // The whole journey lives inside the active theme (owner,
+  // 2026-12-19): in light theme it travels pale blue-grey to white
+  // with navy text; in dark theme deep navy to near-black navy with
+  // white text, settling onto the page surface either way.
+  const surface = dark ? "#071630" : "#ffffff";
+  const onSurface = dark ? "#ffffff" : "#0a1f3d";
+  const journeyStart = dark ? "#0a1f3d" : "#eef3f9";
+  const journeyMid = dark ? "#050f22" : "#d9e4f0";
   const bg =
     p < 0.5
-      ? mixHex("#0a1f3d", "#050f22", seg(p, 0.1, 0.5))
-      : mixHex("#050f22", "#ffffff", light);
+      ? mixHex(journeyStart, journeyMid, seg(p, 0.1, 0.5))
+      : mixHex(journeyMid, surface, light);
   const phase = PHASES.find((ph) => p < ph.until) ?? PHASES[PHASES.length - 1]!;
   const doorsClose = seg(p, 0.7, 0.84);
   const doorsOpen = seg(p, 0.885, 1);
@@ -535,15 +550,16 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
       className="relative h-[300svh] sm:h-[330svh]"
     >
       <div
-        className="sticky top-16 flex h-[calc(100svh-4rem)] flex-col overflow-hidden"
+        className="rx-journey-stage sticky top-16 flex h-[calc(100svh-4rem)] flex-col overflow-hidden"
         style={{ backgroundColor: bg }}
       >
         {/* giant faded word, crossfading as the section lightens */}
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-[6%] select-none whitespace-nowrap font-condensed text-[26vw] font-bold uppercase leading-none text-white/[0.06] lg:text-[17rem]"
+          className="pointer-events-none absolute left-0 top-[6%] select-none whitespace-nowrap font-condensed text-[26vw] font-bold uppercase leading-none lg:text-[17rem]"
           style={{
-            opacity: 1 - light,
+            color: onSurface,
+            opacity: (1 - light) * 0.07,
             transform: `translateX(${-p * 12}%)`,
           }}
         >
@@ -551,9 +567,9 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
         </span>
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-[6%] select-none whitespace-nowrap font-condensed text-[26vw] font-bold uppercase leading-none text-[#0a1f3d]/[0.06] lg:text-[17rem]"
+          className="pointer-events-none absolute left-0 top-[6%] select-none whitespace-nowrap font-condensed text-[26vw] font-bold uppercase leading-none text-[var(--color-paper)]/[0.06] lg:text-[17rem]"
           style={{
-            opacity: light,
+            opacity: light * 0.07,
             transform: `translateX(${-p * 12}%)`,
           }}
         >
@@ -565,13 +581,13 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
           <p
             aria-hidden="true"
             className="font-condensed text-sm font-bold uppercase tracking-[0.35em]"
-            style={{ color: mixHex("#ffffff", "#0a1f3d", light), opacity: 0.75 }}
+            style={{ color: onSurface, opacity: 0.75 }}
           >
             Keep scrolling
           </p>
           <h2
             className="mt-2 min-h-[1.05em] font-condensed text-4xl font-bold uppercase leading-[1.02] sm:text-6xl lg:text-7xl"
-            style={{ color: mixHex("#ffffff", "#0a1f3d", light) }}
+            style={{ color: onSurface }}
           >
             <span className="sr-only">From the stack, onto your truck, on the road — we dispatch, you drive.</span>
             <span aria-hidden="true">
@@ -581,19 +597,19 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
           <p
             aria-hidden="true"
             className="mt-3 min-h-[1.6em] text-lg font-medium sm:text-xl"
-            style={{ color: mixHex("#ffffff", "#0a1f3d", light), opacity: 0.8 }}
+            style={{ color: onSurface, opacity: 0.8 }}
           >
             {phase.note}
           </p>
           </div>
 
           <div aria-hidden="true" className="mt-2 sm:mt-4">
-            <JourneyScene p={p} />
+            <JourneyScene p={p} dark={dark} />
           </div>
 
           <div>
           {/* service words stagger in as the truck drives */}
-          <ul aria-hidden="true" className="flex min-h-[3.4em] flex-wrap content-start gap-x-7 gap-y-1.5 font-condensed text-lg font-bold uppercase tracking-wide text-white sm:min-h-[1.7em] sm:text-2xl">
+          <ul aria-hidden="true" className="flex min-h-[3.4em] flex-wrap content-start gap-x-7 gap-y-1.5 font-condensed text-lg font-bold uppercase tracking-wide sm:min-h-[1.7em] sm:text-2xl">
             {JOURNEY_SERVICES.map((s, i) => {
               const on = seg(p, 0.5 + i * 0.045, 0.56 + i * 0.045);
               return (
@@ -601,6 +617,7 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
                   key={s}
                   className="flex items-center gap-2"
                   style={{
+                    color: onSurface,
                     opacity: on * (1 - seg(p, 0.68, 0.76)),
                     transform: `translateY(${(1 - on) * 16}px)`,
                   }}
@@ -620,17 +637,17 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
                   <span
                     className="flex items-center gap-2"
                     style={{
-                      color: on ? "#c8102e" : mixHex("#ffffff", "#0a1f3d", light),
+                      color: on ? "#c8102e" : onSurface,
                       opacity: on ? 1 : 0.45,
                     }}
                   >
-                    <span className={`flex h-6 w-6 items-center justify-center rounded-full border-2 text-[11px] ${on ? "border-[#c8102e]" : "border-current"}`}>
+                    <span className={`flex h-6 w-6 items-center justify-center rounded-full border-2 text-[0.6875rem] ${on ? "border-[#c8102e]" : "border-current"}`}>
                       {i + 1}
                     </span>
                     <span className="hidden min-[420px]:inline">{step}</span>
                   </span>
                   {i < JOURNEY_STEPS.length - 1 ? (
-                    <span className="h-px w-5 bg-current opacity-30 sm:w-10" style={{ color: mixHex("#ffffff", "#0a1f3d", light) }} />
+                    <span className="h-px w-5 bg-current opacity-30 sm:w-10" style={{ color: onSurface }} />
                   ) : null}
                 </li>
               );
@@ -642,17 +659,17 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
         {/* final light panel the doors open onto */}
         <div
           aria-hidden={finalOpacity < 0.5}
-          className="absolute inset-0 flex flex-col items-center justify-center bg-white px-4 text-center"
+          className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--color-night)] px-4 text-center"
           style={{ opacity: finalOpacity, pointerEvents: finalOpacity > 0.9 ? "auto" : "none" }}
         >
           <p className="font-condensed text-sm font-bold uppercase tracking-[0.35em] text-[#c8102e]">
             RoadxSolutions
           </p>
-          <p className="mt-3 font-condensed text-5xl font-bold uppercase leading-[0.98] text-[#0a1f3d] sm:text-7xl">
+          <p className="mt-3 font-condensed text-5xl font-bold uppercase leading-[0.98] text-[var(--color-ink)] sm:text-7xl">
             We Dispatch.
             <span className="block text-[#c8102e]">You Drive.</span>
           </p>
-          <p className="mt-4 max-w-md text-lg text-[#4c5a70]">
+          <p className="mt-4 max-w-md text-lg text-[var(--color-mist)]">
             Every service your truck needs is right below — loads, paperwork, compliance and support.
           </p>
           <span aria-hidden="true" className="rx-bob mt-7 text-3xl font-bold text-[#c8102e]">↓</span>
@@ -661,29 +678,33 @@ export function ScrollJourney({ onSkip }: { onSkip: () => void }) {
         {/* two trailer-door panels: close over the scene, then open */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex">
           <div
-            className="relative flex w-1/2 items-center justify-end overflow-hidden border-r-4 border-[#c8102e] bg-[#0a1f3d]"
+            className="relative flex w-1/2 items-center justify-end overflow-hidden border-r-4 border-[#c8102e]"
             style={{
               transform: `translateX(${-doorShift}%)`,
-              backgroundImage:
-                "repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 3px, transparent 3px 56px)",
+              backgroundColor: dark ? "#0a1f3d" : "#e2eaf4",
+              backgroundImage: dark
+                ? "repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 3px, transparent 3px 56px)"
+                : "repeating-linear-gradient(90deg, rgba(10,31,61,0.06) 0 3px, transparent 3px 56px)",
             }}
           >
-            <span className="pr-1 font-condensed text-4xl font-bold text-white sm:text-6xl">Roadx</span>
+            <span className="pr-1 font-condensed text-4xl font-bold text-[var(--rx-inverse-ink)] sm:text-6xl">Roadx</span>
           </div>
           <div
-            className="relative flex w-1/2 items-center justify-start overflow-hidden border-l-4 border-[#c8102e] bg-[#0a1f3d]"
+            className="relative flex w-1/2 items-center justify-start overflow-hidden border-l-4 border-[#c8102e]"
             style={{
               transform: `translateX(${doorShift}%)`,
-              backgroundImage:
-                "repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 3px, transparent 3px 56px)",
+              backgroundColor: dark ? "#0a1f3d" : "#e2eaf4",
+              backgroundImage: dark
+                ? "repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 3px, transparent 3px 56px)"
+                : "repeating-linear-gradient(90deg, rgba(10,31,61,0.06) 0 3px, transparent 3px 56px)",
             }}
           >
-            <span className="pl-1 font-condensed text-4xl font-bold text-white sm:text-6xl">Solutions</span>
+            <span className="pl-1 font-condensed text-4xl font-bold text-[var(--rx-inverse-ink)] sm:text-6xl">Solutions</span>
           </div>
         </div>
 
         {/* progress + skip */}
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-white/15">
+        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1" style={{ backgroundColor: dark ? "rgba(255,255,255,0.15)" : "rgba(10,31,61,0.15)" }}>
           <div className="h-full bg-[#c8102e]" style={{ width: `${p * 100}%` }} />
         </div>
         <button

@@ -1,3 +1,19 @@
+/* Bootstrap 5 (owner's request, 2026-12-19: "bootstrap bhi add kro css
+   main"; vendored in ./bootstrap.css with !important stripped — see
+   that file for why) is imported into its OWN cascade layer, declared
+   FIRST so it
+   sits BELOW Tailwind's theme/base/utilities layers. That ordering is
+   what keeps the existing design intact: Bootstrap's reboot (heading
+   sizes, paragraph margins, button resets) loses to Tailwind's
+   preflight and to every utility class, while Bootstrap's grid and
+   utilities (row / col-* / g-* — used in the footer) work normally.
+   Without the layer, unlayered Bootstrap CSS would beat Tailwind's
+   layered utilities and break headings, spacing and buttons site-wide. */
+@layer bootstrap, reboot-fix, theme, base, components, utilities;
+@import "./bootstrap.css" layer(bootstrap);
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
 /* Self-hosted brand fonts (Barlow, Barlow Condensed, Playfair Display —
    latin subsets, woff2 files in ./assets/fonts/). These used to load via a
    render-blocking @import from fonts.googleapis.com: in the embedded webview
@@ -95,8 +111,6 @@
   font-display: swap;
   src: url("./assets/fonts/playfair-display-800.woff2") format("woff2");
 }
-@import "tailwindcss";
-@import "tailwindcss-safe-area";
 
 @theme {
   --text-xs: 12px;
@@ -143,13 +157,26 @@
   --color-redbright: #c8102e;
 }
 
-:root {
+/* Whole-site light/dark themes (owner, 2026-12-19): the header toggle
+   sets data-theme on <html> (choice remembered in localStorage) and
+   EVERY surface follows it — header, 360 truck stage, hero, Driver
+   Recruitment box, scroll animation, services, truck types, About,
+   calculator, forms, reviews, blog, FAQ, contact, footer and the
+   service pages. Light is unmistakably white/light with navy text;
+   dark is unmistakably deep navy with near-white text. No section is
+   left navy in light theme or white in dark theme (the RX emblem
+   itself keeps its white logo plate in both, like a printed logo).
+   Navy/red branding is identical in both; only the surfaces, text,
+   borders and photo shades flip. Unlayered rules, so they win over
+   Tailwind's layered @theme tokens. */
+:root,
+:root[data-theme="light"] {
   color-scheme: light;
   --bg: #ffffff;
   --surface: #ffffff;
   --text: #0a1f3d;
-  --dim: #4c5a70;
-  --border: #dbe1ea;
+  --dim: #43536a;
+  --border: #d5dde8;
   --accent: #c8102e;
   --on-accent: #ffffff;
   --radius: 12px;
@@ -158,6 +185,166 @@
   --space-muted: var(--dim);
   --space-border: var(--border);
   --space-accent: var(--accent);
+
+  /* Header / footer / formerly-navy "inverse" panels, in light theme */
+  --rx-header-bg: #ffffff;
+  --rx-header-ink: #0a1f3d;
+  --rx-header-muted: #43536a;
+  --rx-header-border: #d5dde8;
+  --rx-header-control-border: #aebfd6;
+  --rx-inverse-bg: #eef2f8;
+  --rx-inverse-bg-2: #e2eaf4;
+  --rx-inverse-ink: #0a1f3d;
+  --rx-inverse-muted: #43536a;
+  --rx-inverse-faint: #5b6b82;
+  --rx-inverse-border: #c3d0e0;
+  --rx-inverse-chip: rgba(10, 31, 61, 0.07);
+  --rx-footer-bg: #f2f5f9;
+  --rx-strip-bg: #eef2f8;
+
+  /* 360 truck stage + hero photo shades, in light theme */
+  --rx-stage-from: #ffffff;
+  --rx-stage-via: #eef3f9;
+  --rx-stage-to: #dfe9f4;
+  --rx-hero-overlay-1: rgba(255, 255, 255, 0.97);
+  --rx-hero-overlay-2: rgba(255, 255, 255, 0.9);
+  --rx-hero-overlay-3: rgba(255, 255, 255, 0.55);
+  --rx-hero-fade: rgba(255, 255, 255, 0.92);
+  --rx-hero-ink: #0a1f3d;
+  --rx-hero-muted: #33465f;
+  --rx-hero-border: rgba(10, 31, 61, 0.22);
+  --rx-hero-chip: rgba(255, 255, 255, 0.75);
+  --rx-hero-ghost-bg: rgba(255, 255, 255, 0.65);
+  --rx-quote-overlay: rgba(255, 255, 255, 0.96);
+  --rx-sale-ink: #c8102e;
+  --rx-claim-bg: #0a1f3d;
+  --rx-claim-ink: #ffffff;
+  --rx-claim-hover: #123058;
+  --rx-about-shade-1: rgba(255, 255, 255, 0.96);
+  --rx-about-shade-2: rgba(255, 255, 255, 0.72);
+
+  /* Buttons, inputs and status colours, in light theme */
+  --rx-navy-button-bg: #0a1f3d;
+  --rx-navy-button-hover: #123058;
+  --rx-input-bg: #ffffff;
+  --rx-placeholder: #718096;
+  --rx-danger-text: #b42318;
+  --rx-danger-bg: rgba(200, 16, 46, 0.08);
+  --rx-danger-border: rgba(200, 16, 46, 0.35);
+  --rx-success-text: #067647;
+  --rx-success-bg: rgba(6, 118, 71, 0.12);
+  --rx-truck-image-bg: #e6ecf3;
+  --rx-logo-plate: #ffffff;
+  --rx-logo-plate-border: #d5dde8;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-night: #071630;
+  --color-coal: #0a1f3d;
+  --color-panel: #0e2749;
+  --color-panel2: #122e57;
+  /* Red brightens a step on navy so red text stays readable; white
+     button text on it still clears contrast for large bold labels. */
+  --color-gold: #e82646;
+  --color-goldsoft: #c8102e;
+  --color-paper: #f5f8fc;
+  --color-cream: #0a1f3d;
+  --color-ink: #f5f8fc;
+  --color-inkdim: #c3d0e2;
+  --color-mist: #b8c7da;
+  --color-line: #2a4770;
+  --bg: #071630;
+  --surface: #0e2749;
+  --text: #f5f8fc;
+  --dim: #b8c7da;
+  --border: #2a4770;
+  --accent: #e82646;
+  --space-surface-alt: #122e57;
+
+  --rx-header-bg: #071630;
+  --rx-header-ink: #ffffff;
+  --rx-header-muted: rgba(255, 255, 255, 0.78);
+  --rx-header-border: rgba(255, 255, 255, 0.12);
+  --rx-header-control-border: rgba(255, 255, 255, 0.32);
+  --rx-inverse-bg: #0a1f3d;
+  --rx-inverse-bg-2: #0e2749;
+  --rx-inverse-ink: #ffffff;
+  --rx-inverse-muted: rgba(255, 255, 255, 0.78);
+  --rx-inverse-faint: rgba(255, 255, 255, 0.58);
+  --rx-inverse-border: rgba(255, 255, 255, 0.22);
+  --rx-inverse-chip: rgba(255, 255, 255, 0.1);
+  --rx-footer-bg: #050f22;
+  --rx-strip-bg: #050f22;
+
+  --rx-stage-from: #0a1f3d;
+  --rx-stage-via: #0a1f3d;
+  --rx-stage-to: #081a36;
+  --rx-hero-overlay-1: rgba(10, 31, 61, 0.96);
+  --rx-hero-overlay-2: rgba(10, 31, 61, 0.87);
+  --rx-hero-overlay-3: rgba(10, 31, 61, 0.5);
+  --rx-hero-fade: rgba(7, 22, 48, 0.92);
+  --rx-hero-ink: #ffffff;
+  --rx-hero-muted: rgba(255, 255, 255, 0.86);
+  --rx-hero-border: rgba(255, 255, 255, 0.3);
+  --rx-hero-chip: rgba(255, 255, 255, 0.1);
+  --rx-hero-ghost-bg: rgba(0, 0, 0, 0.3);
+  --rx-quote-overlay: rgba(7, 22, 48, 0.96);
+  --rx-sale-ink: #ffb3c0;
+  --rx-claim-bg: #ffffff;
+  --rx-claim-ink: #c8102e;
+  --rx-claim-hover: #f2f5f9;
+  --rx-about-shade-1: rgba(0, 0, 0, 0.88);
+  --rx-about-shade-2: rgba(0, 0, 0, 0.52);
+
+  --rx-navy-button-bg: #1b3a68;
+  --rx-navy-button-hover: #24497f;
+  --rx-input-bg: #0a1f3d;
+  --rx-placeholder: #8fa3bd;
+  --rx-danger-text: #fda4af;
+  --rx-danger-bg: rgba(232, 38, 70, 0.14);
+  --rx-danger-border: rgba(253, 164, 175, 0.4);
+  --rx-success-text: #6ee7b7;
+  --rx-success-bg: rgba(16, 185, 129, 0.18);
+  --rx-truck-image-bg: #dbe5f0;
+  --rx-logo-plate: #ffffff;
+  --rx-logo-plate-border: rgba(255, 255, 255, 0.35);
+}
+
+/* Switching theme eases every surface over together, so the change
+   reads as one whole-site flip. The scroll journey is excluded: its
+   background is scroll-driven and must track the scroll exactly. */
+@media (prefers-reduced-motion: no-preference) {
+  body,
+  body :where(header, footer, section, article, aside, div, button, input, select, textarea, a, p, h1, h2, h3, h4, li, span, dl, dt, dd, figure, figcaption) {
+    transition-property: background-color, color, border-color;
+    transition-duration: 0.25s;
+    transition-timing-function: ease;
+  }
+  .rx-journey-stage,
+  .rx-journey-stage :where(div, p, h2, li, span, ol, button) {
+    transition: none;
+  }
+}
+
+/* Truck-type illustrations are light artwork; in dark theme they sit
+   as a framed picture, toned down a step so they do not glare. */
+:root[data-theme="dark"] .rx-truck-image {
+  filter: brightness(0.9) saturate(0.94);
+}
+
+/* Reviews window transition (owner, 2026-12-19): each new set of
+   2-3 reviews eases in from the right as the window auto-rotates or
+   the next arrow is tapped. */
+@keyframes rx-review-in {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.rx-review-window {
+  animation: rx-review-in 0.55s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rx-review-window { animation: none; }
 }
 
 html {
@@ -243,4 +430,92 @@ img {
   .rx-word-rise { animation: none; }
   .rx-giant { animation: none; }
   .rx-bob { animation: none; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Responsive scale (owner, 2026-12-19: "bohat zoomed hy, 90 percent   */
+/* py sahi nazar ara, usko khatam kro, responsive banao").             */
+/*                                                                     */
+/* On the owner's 1920x1080 laptop the site looked right at 90%       */
+/* browser zoom and too big/zoomed at 100%. The whole layout is built */
+/* in rem units (Tailwind spacing, type, max-w-7xl container), so     */
+/* scaling the root font size scales the entire site exactly like     */
+/* browser zoom does — 14.4px is precisely 90% of the 16px default.   */
+/* At 100% zoom on any laptop/desktop the site now renders at the     */
+/* size that used to need 90% zoom. Phones keep the full 16px so      */
+/* text stays comfortably readable and tap targets stay large;        */
+/* tablets step part-way. Very large monitors scale back up so the    */
+/* content column does not look lost.                                 */
+/*                                                                     */
+/* Note: media-query breakpoints are NOT affected by this — rem in a  */
+/* media query always uses the browser's initial 16px, so Tailwind's  */
+/* sm/md/lg/xl breakpoints still switch at the same viewport widths.  */
+/* ------------------------------------------------------------------ */
+html {
+  font-size: 16px;
+}
+@media (min-width: 768px) {
+  html {
+    font-size: 15px;
+  }
+}
+@media (min-width: 1024px) {
+  html {
+    font-size: 14.4px;
+  }
+}
+@media (min-width: 2560px) {
+  html {
+    font-size: 16px;
+  }
+}
+
+/* Nothing may push the page sideways on any screen: long words, emails
+   and URLs wrap instead of overflowing their card or button. */
+body {
+  overflow-wrap: break-word;
+}
+
+/* Bootstrap reboot neutralisation: the SDK's own base layer is bundled
+   before this file, so Bootstrap's layer lands above Tailwind's
+   preflight in cascade order and its reboot (heading sizes, paragraph
+   and list margins, blue links, floated legends) would otherwise
+   change the existing design. These rules live in the reboot-fix layer (above Bootstrap,
+   below Tailwind utilities, so text and max-width utilities still win)
+   and restore exactly
+   what Tailwind's preflight had before Bootstrap was added — the
+   design stays byte-for-byte the same, Bootstrap's grid/utilities
+   still work. */
+@layer reboot-fix {
+  img, svg, video, canvas { max-width: 100%; }
+  h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, figure, blockquote, address, fieldset {
+    margin: 0;
+  }
+  ul, ol {
+    padding-left: 0;
+    list-style: none;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+  a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+  legend {
+    float: none;
+    width: auto;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+  }
+  hr {
+    margin: 0;
+    color: inherit;
+    border-top-width: 1px;
+    opacity: 1;
+  }
 }
