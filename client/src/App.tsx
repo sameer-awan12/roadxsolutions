@@ -19,7 +19,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 // textures, no transmission shaders — so WebGL has the least possible
 // work to do in weak webviews).
 import { Truck3DViewer, TruckStageEmpty } from "./Truck3D";
-import { AnimatedHeadingText, GiantWord, ScrollJourney, usePrefersReducedMotion } from "./ScrollStory";
+import { AnimatedHeadingText, GiantWord, LoadScanStory, ScrollJourney, usePrefersReducedMotion } from "./ScrollStory";
 
 import heroImg from "./assets/hero.webp";
 import truckGlbUrl from "./assets/semi-truck-black.glb";
@@ -2980,6 +2980,10 @@ export function App() {
             <Services />
             <About />
             <TruckTypes onQuote={quoteFor} active={truckIndex} onSelect={setTruckIndex} />
+            {/* X-ray load scan, then a zoom into the crate label that
+                match-cuts into Why RoadxSolutions (Elypt-reel
+                inspiration, 2026-12-21). SVG + transforms only. */}
+            <LoadScanStory onSkip={() => scrollToId("why-us")} dark={theme === "dark"} />
             <WhyUs />
             <Calculator />
             <HowItWorks />
