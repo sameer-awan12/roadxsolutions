@@ -2851,6 +2851,18 @@ function Footer({ onGoSection }: { onGoSection: (id: string) => void }) {
         </div>
         <div className="mt-11 flex flex-col items-center justify-between gap-3 border-t border-[var(--rx-inverse-border)] pt-6 text-sm text-[var(--rx-inverse-faint)] sm:flex-row">
           <p>© {year} RoadxSolutions. All rights reserved.</p>
+          <p>
+            Want a website like this?{" "}
+            <a
+              href="https://sameerawan.online"
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-4 hover:decoration-[var(--accent)]"
+            >
+              Contact us
+            </a>
+            .
+          </p>
           <p>Carrier data shown via the official FMCSA SAFER database.</p>
         </div>
       </div>
