@@ -1180,10 +1180,6 @@ export function LoadScanStory({ onSkip, dark = false }: { onSkip: () => void; da
       <h2 className="mt-2 font-condensed text-4xl font-bold uppercase leading-[1.02] text-[var(--rx-inverse-ink)] sm:text-6xl lg:text-7xl">
         Every Load, <span style={{ color: dark ? "#38bdf8" : "#0369a1" }}>In Clear View.</span>
       </h2>
-      <p className="mx-auto mt-3 max-w-xl text-base font-medium text-[var(--rx-inverse-muted)] sm:text-lg">
-        Before your wheels roll, we check the broker, confirm the load
-        details and handle the paperwork — no surprises on the road.
-      </p>
     </>
   );
 
